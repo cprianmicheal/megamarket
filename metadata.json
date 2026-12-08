@@ -1,0 +1,6 @@
+{
+  "name": "Mega Store",
+  "description": "Mega Store curated e-commerce storefront and matching admin management dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

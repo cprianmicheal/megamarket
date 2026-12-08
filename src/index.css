@@ -1,0 +1,153 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --navy-primary: #102B50;
+  --navy-deep: #0B1F3A;
+  --orange-primary: #F58220;
+  --orange-hover: #DF6F12;
+  --surface-white: #FFFFFF;
+  --bg-light: #F4F6F9;
+  --text-primary: #172033;
+  --text-secondary: #64748B;
+  --border-light: #E2E8F0;
+  --success: #16A36A;
+  --error: #DC3545;
+}
+
+@layer base {
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--bg-light);
+    color: var(--text-primary);
+  }
+
+  h1, h2, h3, h4, h5, h6, .font-display {
+    font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:not(:disabled) {
+    transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+      color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Reusable square 1:1 product media & clean card lift */
+.ms-product-card {
+  background-color: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 14px;
+  box-shadow: 0 2px 10px rgba(16, 43, 80, 0.04);
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 200ms ease;
+}
+
+.ms-product-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(245, 130, 32, 0.45);
+  box-shadow: 0 12px 26px rgba(16, 43, 80, 0.09);
+}
+
+.ms-square-media {
+  aspect-ratio: 1 / 1;
+  background-color: #F8FAFC;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.ms-square-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 0.5rem;
+}
+
+/* Slow right-to-left Flash Sales marquee */
+@keyframes flash-marquee-rtl {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.flash-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: flash-marquee-rtl 46s linear infinite;
+}
+
+.flash-marquee-wrapper:hover .flash-marquee-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flash-marquee-track {
+    animation: none;
+  }
+}
+
+/* Custom sleek range slider in Navy & Orange */
+input[type='range'].mega-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].mega-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+}
+
+input[type='range'].mega-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 16px;
+  width: 16px;
+  border-radius: 999px;
+  background: #F58220;
+  border: 2px solid #FFFFFF;
+  margin-top: -6px;
+  box-shadow: 0 2px 8px rgba(245, 130, 32, 0.45);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type='range'].mega-range::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(16, 43, 80, 0.22);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 130, 32, 0.65);
+}
