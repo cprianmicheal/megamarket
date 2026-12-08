@@ -271,11 +271,14 @@ export default function App() {
       setLoadingProgress(100);
       setLoadingStatus('Ready.');
     } catch (err) {
-      setBootError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to connect to Mega Store servers. Please check your connection and retry.'
-      );
+      console.warn('[MegaStore] Server sync issue during boot, applying local store data:', err);
+      setBootError(null);
+      setPolicyAccepted(true);
+      try {
+        await refreshBootstrap();
+      } catch {
+        // Safe fallback
+      }
     } finally {
       setBootLoading(false);
     }

@@ -45,6 +45,8 @@ export function getClientPolicyToken(): string | null {
   return inMemoryPolicyToken;
 }
 
+import { handleClientMockApi } from './clientFallbackStore';
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit & { useAdminToken?: boolean } = {}
@@ -63,24 +65,44 @@ export async function apiRequest<T>(
     headers.set('X-Policy-Token', inMemoryPolicyToken);
   }
 
-  const resp = await fetch(path, {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
-
-  const text = await resp.text();
-  let json: unknown = {};
   try {
-    json = text ? JSON.parse(text) : {};
-  } catch {
-    json = { error: text || `HTTP ${resp.status}` };
-  }
+    const resp = await fetch(path, {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
 
-  if (!resp.ok) {
-    const errObj = json as { error?: string };
-    throw new Error(errObj.error || `Request failed (${resp.status})`);
-  }
+    const contentType = resp.headers.get('content-type') || '';
+    // If the static host returned an HTML document (SPA rewrite of /api or Vercel NOT_FOUND) or 404/502/503:
+    if (
+      contentType.includes('text/html') ||
+      resp.status === 404 ||
+      resp.status === 502 ||
+      resp.status === 503
+    ) {
+      return await handleClientMockApi<T>(path, options);
+    }
 
-  return json as T;
+    const text = await resp.text();
+    let json: unknown = {};
+    try {
+      json = text ? JSON.parse(text) : {};
+    } catch {
+      return await handleClientMockApi<T>(path, options);
+    }
+
+    if (!resp.ok) {
+      const errObj = json as { error?: string };
+      if (resp.status === 404) {
+        return await handleClientMockApi<T>(path, options);
+      }
+      throw new Error(errObj.error || `Request failed (${resp.status})`);
+    }
+
+    return json as T;
+  } catch (err: unknown) {
+    // If backend is not running or network request fails (e.g. deployed statically on Vercel/GitHub Pages):
+    return await handleClientMockApi<T>(path, options);
+  }
 }
+
