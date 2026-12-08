@@ -12,7 +12,8 @@ import {
   Truck,
   Upload,
 } from 'lucide-react';
-import { apiRequest } from '../lib/api';
+import { apiRequest, getClientAdminToken } from '../lib/api';
+import { formatNaira } from '../lib/currency';
 import {
   AdBanner,
   DeliveryZoneConfig,
@@ -93,7 +94,7 @@ export const AdminRevenueChargesView: React.FC<{
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {charges.map((ch, idx) => (
             <div
-              key={ch.chargeKey}
+              key={ch.chargeKey || ch.key || idx}
               className="rounded-xl border border-[#E2E8F0] bg-[#F4F6F9] p-4 space-y-3"
             >
               <div className="flex items-start justify-between gap-2">
@@ -102,7 +103,7 @@ export const AdminRevenueChargesView: React.FC<{
                   <div className="text-[11px] text-[#64748B]">
                     Generated Revenue:{' '}
                     <strong className="font-mono-num text-[#16A36A]">
-                      ${Number(ch.revenueGenerated || 0).toFixed(2)}
+                      {formatNaira(Number(ch.revenueGenerated || 0))}
                     </strong>
                   </div>
                 </div>
@@ -140,7 +141,7 @@ export const AdminRevenueChargesView: React.FC<{
                     className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-[#172033]"
                   >
                     <option value="percent">Percent (%)</option>
-                    <option value="fixed">Fixed ($/₦)</option>
+                    <option value="fixed">Fixed (₦ Naira)</option>
                   </select>
                 </div>
                 <div>
@@ -210,7 +211,6 @@ export const AdminRevenueChargesView: React.FC<{
                     }
                     className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-[#172033]"
                   >
-                    <option value="USD">USD ($)</option>
                     <option value="NGN">NGN (₦)</option>
                   </select>
                 </div>
@@ -244,8 +244,8 @@ export const AdminRevenueChargesView: React.FC<{
           <thead className="border-b border-[#E2E8F0] text-[#64748B] uppercase">
             <tr>
               <th className="py-2 pr-3">Zone / LGA</th>
-              <th className="py-2 pr-3">Fee ($)</th>
-              <th className="py-2 pr-3">Per Kg Extra ($)</th>
+              <th className="py-2 pr-3">Fee (₦)</th>
+              <th className="py-2 pr-3">Per Kg Extra (₦)</th>
               <th className="py-2 pr-3">Estimated ETA</th>
               <th className="py-2 pl-3">Active</th>
             </tr>
@@ -257,7 +257,7 @@ export const AdminRevenueChargesView: React.FC<{
                 <td className="py-2 pr-3">
                   <input
                     type="number"
-                    step="0.5"
+                    step="50"
                     min={0}
                     value={z.deliveryFee}
                     onChange={(e) =>
@@ -273,7 +273,7 @@ export const AdminRevenueChargesView: React.FC<{
                 <td className="py-2 pr-3">
                   <input
                     type="number"
-                    step="0.25"
+                    step="50"
                     min={0}
                     value={z.perKgFee}
                     onChange={(e) =>
@@ -301,11 +301,13 @@ export const AdminRevenueChargesView: React.FC<{
                 <td className="py-2 pl-3">
                   <input
                     type="checkbox"
-                    checked={z.enabled}
+                    checked={z.isActive ?? z.enabled ?? true}
                     onChange={(e) =>
                       setZones((prev) =>
                         prev.map((item, i) =>
-                          i === idx ? { ...item, enabled: e.target.checked } : item
+                          i === idx
+                            ? { ...item, isActive: e.target.checked, enabled: e.target.checked }
+                            : item
                         )
                       )
                     }
@@ -353,9 +355,9 @@ export const AdminRevenueAnalyticsView: React.FC<{
       const q = new URLSearchParams({ format: 'csv' });
       if (fromDate) q.set('from', fromDate);
       if (toDate) q.set('to', toDate);
-      const token = sessionStorage.getItem('ms_admin_token');
+      const token = getClientAdminToken();
       const res = await fetch(`/api/admin/revenue-report?${q.toString()}`, {
-        headers: token ? { 'x-admin-token': token } : {},
+        headers: token ? { Authorization: `Bearer ${token}`, 'x-admin-token': token } : {},
         credentials: 'include',
       });
       if (!res.ok) throw new Error('CSV export failed.');
@@ -439,7 +441,7 @@ export const AdminRevenueAnalyticsView: React.FC<{
             >
               <div className="text-[11px] font-medium text-[#64748B]">{k.label}</div>
               <div className={`font-mono-num text-xl font-extrabold ${k.tone}`}>
-                ${Number(k.val || 0).toFixed(2)}
+                {formatNaira(Number(k.val || 0))}
               </div>
             </div>
           ))}
@@ -456,7 +458,7 @@ export const AdminRevenueAnalyticsView: React.FC<{
               <th className="py-2 pr-3">Reference</th>
               <th className="py-2 pr-3">Type</th>
               <th className="py-2 pr-3">Gateway</th>
-              <th className="py-2 pr-3">Amount</th>
+              <th className="py-2 pr-3">Amount (₦)</th>
               <th className="py-2 pr-3">Status</th>
               <th className="py-2 pl-3">Date</th>
             </tr>
@@ -468,7 +470,7 @@ export const AdminRevenueAnalyticsView: React.FC<{
                 <td className="py-2 pr-3 capitalize text-[#172033]">{r.type.replace(/_/g, ' ')}</td>
                 <td className="py-2 pr-3 uppercase text-[#64748B]">{r.gateway}</td>
                 <td className="py-2 pr-3 font-mono-num font-bold text-[#16A36A]">
-                  ${Number(r.amount).toFixed(2)}
+                  {formatNaira(Number(r.amount))}
                 </td>
                 <td className="py-2 pr-3">
                   <span className="rounded bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-[#16A36A]">
@@ -495,15 +497,18 @@ export const AdminDeliveryControlView: React.FC<{
 }> = ({ suborders, onRefreshBootstrap, onToast }) => {
   const [carrierInputs, setCarrierInputs] = useState<Record<string, string>>({});
   const [etaInputs, setEtaInputs] = useState<Record<string, string>>({});
+  const [locationInputs, setLocationInputs] = useState<Record<string, string>>({});
+  const [noteInputs, setNoteInputs] = useState<Record<string, string>>({});
 
   const handleAssign = async (sub: SellerSuborder) => {
     try {
-      await apiRequest(`/api/admin/shipments/${sub.id}/assign`, {
+      await apiRequest(`/api/admin/shipments/${sub.shipmentId || sub.id}/assign`, {
         method: 'PATCH',
         useAdminToken: true,
         body: JSON.stringify({
-          carrierName: carrierInputs[sub.id] || sub.carrierName || 'Mega Store Kogi Express',
-          estimatedDelivery: etaInputs[sub.id] || sub.estimatedDelivery || '24-48 Hours',
+          courierName: carrierInputs[sub.id] || sub.carrierName || 'Mega Store Kogi Express',
+          estimatedDeliveryAt: etaInputs[sub.id] || sub.estimatedDeliveryAt || '',
+          note: noteInputs[sub.id] || '',
         }),
       });
       await onRefreshBootstrap();
@@ -518,10 +523,14 @@ export const AdminDeliveryControlView: React.FC<{
       await apiRequest(`/api/seller/suborders/${subId}/status`, {
         method: 'PATCH',
         useAdminToken: true,
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({
+          status,
+          locationText: locationInputs[subId] || '',
+          note: noteInputs[subId] || '',
+        }),
       });
       await onRefreshBootstrap();
-      onToast(`Suborder status updated to ${status.replace(/_/g, ' ')}`);
+      onToast(`Tracking status updated to ${status}`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Unable to update status.');
     }
@@ -533,21 +542,21 @@ export const AdminDeliveryControlView: React.FC<{
         <div>
           <h2 className="font-display text-lg font-bold text-[#102B50] flex items-center gap-2">
             <Truck className="h-5 w-5 text-[#F58220]" />
-            <span>Multi-Vendor Shipments &amp; Courier Dispatch Monitor</span>
+            <span>Multi-Vendor Shipments &amp; Real-Time Tracking Control</span>
           </h2>
           <p className="text-xs text-[#64748B]">
-            Track every split vendor suborder, tracking code, assigned courier, and live GPS status.
+            Update every shipment across all 14 tracking milestones, add checkpoint locations, assign couriers, and stream real-time buyer tracking updates.
           </p>
         </div>
       </div>
 
-      <table className="w-full text-left text-xs min-w-[920px]">
+      <table className="w-full text-left text-xs min-w-[980px]">
         <thead className="border-b border-[#E2E8F0] text-[#64748B] uppercase">
           <tr>
             <th className="py-2 pr-3">Tracking / Parent</th>
             <th className="py-2 pr-3">Seller &amp; Buyer</th>
-            <th className="py-2 pr-3">Zone</th>
-            <th className="py-2 pr-3">Status</th>
+            <th className="py-2 pr-3">Location / Note</th>
+            <th className="py-2 pr-3">Tracking Status</th>
             <th className="py-2 pr-3">Carrier &amp; ETA</th>
             <th className="py-2 pl-3">Action</th>
           </tr>
@@ -560,39 +569,63 @@ export const AdminDeliveryControlView: React.FC<{
                   {sub.trackingCode || 'Not Yet Issued'}
                 </div>
                 <div className="text-[11px] text-[#64748B]">
-                  Order #{sub.parentOrderId} · ${sub.subtotal.toFixed(2)}
+                  Order #{sub.parentOrderId || sub.orderId} · {formatNaira(sub.subtotal)}
                 </div>
               </td>
               <td className="py-2.5 pr-3">
                 <div className="font-semibold text-[#172033]">{sub.sellerName}</div>
                 <div className="text-[11px] text-[#64748B]">
-                  To: {sub.customerName} ({sub.customerPhone})
+                  To: {sub.customerName} ({sub.kogiZone})
                 </div>
               </td>
-              <td className="py-2.5 pr-3 text-[#172033]">{sub.kogiZone}</td>
+              <td className="py-2.5 pr-3 space-y-1">
+                <input
+                  type="text"
+                  placeholder="Checkpoint location..."
+                  value={locationInputs[sub.id] ?? ''}
+                  onChange={(e) => setLocationInputs((p) => ({ ...p, [sub.id]: e.target.value }))}
+                  className="w-40 block rounded-lg border border-[#E2E8F0] bg-[#F4F6F9] px-2 py-1 text-[11px]"
+                />
+                <input
+                  type="text"
+                  placeholder="Tracking note..."
+                  value={noteInputs[sub.id] ?? ''}
+                  onChange={(e) => setNoteInputs((p) => ({ ...p, [sub.id]: e.target.value }))}
+                  className="w-40 block rounded-lg border border-[#E2E8F0] bg-[#F4F6F9] px-2 py-1 text-[11px]"
+                />
+              </td>
               <td className="py-2.5 pr-3">
                 <select
                   value={sub.status}
                   onChange={(e) =>
                     handleStatusChange(sub.id, e.target.value as SuborderFulfillmentStatus)
                   }
-                  className="rounded-lg border border-[#E2E8F0] bg-[#F4F6F9] px-2 py-1 text-xs font-semibold text-[#102B50]"
+                  className="rounded-lg border border-[#E2E8F0] bg-[#F4F6F9] px-2 py-1.5 text-xs font-semibold text-[#102B50]"
                 >
                   {[
-                    'new_order',
-                    'accepted',
-                    'rejected',
-                    'processing',
-                    'ready_for_dispatch',
-                    'dispatched',
-                    'in_transit',
-                    'out_for_delivery',
-                    'delivered',
-                    'cancelled',
-                    'returned',
+                    'Order Received',
+                    'Payment Pending',
+                    'Payment Confirmed',
+                    'New Orders',
+                    'Accepted Orders',
+                    'Processing',
+                    'Preparing for Dispatch',
+                    'Ready for Dispatch',
+                    'Shipped',
+                    'Dispatched',
+                    'In Transit',
+                    'Arrived at Local Facility',
+                    'Out for Delivery',
+                    'Delivered',
+                    'Completed',
+                    'Cancelled',
+                    'Rejected Orders',
+                    'Returned',
+                    'Refund Requested',
+                    'Refunded',
                   ].map((st) => (
                     <option key={st} value={st}>
-                      {st.replace(/_/g, ' ')}
+                      {st}
                     </option>
                   ))}
                 </select>
@@ -601,7 +634,7 @@ export const AdminDeliveryControlView: React.FC<{
                 <div className="flex gap-1.5">
                   <input
                     type="text"
-                    defaultValue={sub.carrierName || 'Mega Store Kogi Express'}
+                    defaultValue={sub.carrierName || 'Mega Store Express'}
                     onChange={(e) =>
                       setCarrierInputs((p) => ({ ...p, [sub.id]: e.target.value }))
                     }
@@ -609,9 +642,9 @@ export const AdminDeliveryControlView: React.FC<{
                   />
                   <input
                     type="text"
-                    defaultValue={sub.estimatedDelivery || 'Same Day / 24h'}
+                    defaultValue={sub.estimatedDelivery || '24 Hours'}
                     onChange={(e) => setEtaInputs((p) => ({ ...p, [sub.id]: e.target.value }))}
-                    className="w-28 rounded-lg border border-[#E2E8F0] bg-[#F4F6F9] px-2 py-1 text-[11px]"
+                    className="w-24 rounded-lg border border-[#E2E8F0] bg-[#F4F6F9] px-2 py-1 text-[11px]"
                   />
                 </div>
               </td>
@@ -1257,7 +1290,7 @@ export const AdminMarketingAdsView: React.FC<{
                   <td className="py-2 pr-3 font-semibold text-[#172033]">{c.affiliate_name}</td>
                   <td className="py-2 pr-3 font-mono-num text-[#102B50]">#{c.order_id}</td>
                   <td className="py-2 pr-3 font-mono-num font-bold text-[#16A36A]">
-                    ${Number(c.amount).toFixed(2)}
+                    {formatNaira(Number(c.amount))}
                   </td>
                   <td className="py-2 pr-3 uppercase font-semibold text-[#64748B]">{c.status}</td>
                   <td className="py-2 pl-3">

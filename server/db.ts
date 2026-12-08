@@ -58,6 +58,15 @@ function applyMigrationsAndExtendedTables(db: DatabaseSync): void {
   safeAddColumn(db, 'users', 'unsubscribe_token', 'TEXT');
   safeAddColumn(db, 'users', 'affiliate_tier', "TEXT NOT NULL DEFAULT 'free'");
   safeAddColumn(db, 'users', 'affiliate_paid_at', 'TEXT');
+  safeAddColumn(db, 'users', 'admin_role', "TEXT NOT NULL DEFAULT ''");
+  safeAddColumn(db, 'users', 'admin_permissions_json', "TEXT NOT NULL DEFAULT '[]'");
+  try {
+    db.prepare(
+      "UPDATE users SET admin_role = 'super_admin', admin_permissions_json = '[\"*\"]' WHERE id = 'owner' AND (admin_role = '' OR admin_role IS NULL)"
+    ).run();
+  } catch {
+    // ignore on initial boot before owner insert
+  }
 
   safeAddColumn(db, 'email_tokens', 'attempts', 'INTEGER NOT NULL DEFAULT 0');
   safeAddColumn(db, 'email_tokens', 'last_sent_at', 'INTEGER NOT NULL DEFAULT 0');
@@ -65,11 +74,29 @@ function applyMigrationsAndExtendedTables(db: DatabaseSync): void {
   safeAddColumn(db, 'products', 'variations_json', "TEXT NOT NULL DEFAULT '[]'");
   safeAddColumn(db, 'products', 'weight_kg', 'REAL NOT NULL DEFAULT 1.0');
   safeAddColumn(db, 'products', 'is_featured_store', 'INTEGER NOT NULL DEFAULT 0');
+  safeAddColumn(db, 'products', 'sku', "TEXT NOT NULL DEFAULT ''");
+  safeAddColumn(db, 'products', 'subcategory', "TEXT NOT NULL DEFAULT ''");
+  safeAddColumn(db, 'products', 'images_json', "TEXT NOT NULL DEFAULT '[]'");
+  safeAddColumn(db, 'products', 'video_url', "TEXT NOT NULL DEFAULT ''");
+  safeAddColumn(db, 'products', 'specs_json', "TEXT NOT NULL DEFAULT '[]'");
+  safeAddColumn(db, 'products', 'colors_json', "TEXT NOT NULL DEFAULT '[]'");
+  safeAddColumn(db, 'products', 'sizes_json', "TEXT NOT NULL DEFAULT '[]'");
+  safeAddColumn(db, 'products', 'tags_json', "TEXT NOT NULL DEFAULT '[]'");
+  safeAddColumn(db, 'products', 'shipping_info', "TEXT NOT NULL DEFAULT 'Same-day dispatch across Kogi State · 1-3 days nationwide'");
+  safeAddColumn(db, 'products', 'related_ids_json', "TEXT NOT NULL DEFAULT '[]'");
+  safeAddColumn(db, 'products', 'availability', "TEXT NOT NULL DEFAULT 'in_stock'");
 
   safeAddColumn(db, 'orders', 'platform_service_fee', 'REAL NOT NULL DEFAULT 0');
   safeAddColumn(db, 'orders', 'payment_processor_fee', 'REAL NOT NULL DEFAULT 0');
   safeAddColumn(db, 'orders', 'tracking_code', 'TEXT');
-  safeAddColumn(db, 'orders', 'currency', "TEXT NOT NULL DEFAULT 'USD'");
+  safeAddColumn(db, 'orders', 'currency', "TEXT NOT NULL DEFAULT 'NGN'");
+  safeAddColumn(db, 'orders', 'invoice_number', 'TEXT');
+  safeAddColumn(db, 'orders', 'bank_transfer_ref', "TEXT NOT NULL DEFAULT ''");
+  safeAddColumn(db, 'orders', 'bank_transfer_sender', "TEXT NOT NULL DEFAULT ''");
+  safeAddColumn(db, 'orders', 'bank_transfer_proof', "TEXT NOT NULL DEFAULT ''");
+  safeAddColumn(db, 'orders', 'bank_verified_at', 'TEXT');
+  safeAddColumn(db, 'orders', 'bank_verified_by', "TEXT NOT NULL DEFAULT ''");
+  safeAddColumn(db, 'orders', 'payment_verified', 'INTEGER NOT NULL DEFAULT 0');
 
   safeAddColumn(db, 'withdrawals', 'payout_type', "TEXT NOT NULL DEFAULT 'seller'");
   safeAddColumn(db, 'withdrawals', 'bank_code', "TEXT NOT NULL DEFAULT ''");
@@ -80,6 +107,20 @@ function applyMigrationsAndExtendedTables(db: DatabaseSync): void {
   safeAddColumn(db, 'withdrawals', 'payout_method', "TEXT NOT NULL DEFAULT 'manual'");
   safeAddColumn(db, 'withdrawals', 'admin_note', "TEXT NOT NULL DEFAULT ''");
 
+  // Normalize currency defaults in existing database rows to NGN cleanly
+  try {
+    db.exec(`
+      UPDATE orders SET currency = 'NGN' WHERE currency = 'USD' OR currency IS NULL;
+      UPDATE platform_charges SET currency = 'NGN' WHERE currency = 'USD';
+      UPDATE affiliate_plans SET currency = 'NGN' WHERE currency = 'USD';
+      UPDATE order_messages SET summary = REPLACE(summary, '$', '₦') WHERE summary LIKE '%$%';
+      UPDATE admin_messages SET preview = REPLACE(preview, '$', '₦') WHERE preview LIKE '%$%';
+      UPDATE vip_packages SET benefits_json = REPLACE(benefits_json, '$', '₦') WHERE benefits_json LIKE '%$%';
+    `);
+  } catch {
+    // tables may not exist yet on fresh DB
+  }
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS platform_charges (
       key TEXT PRIMARY KEY,
@@ -88,7 +129,7 @@ function applyMigrationsAndExtendedTables(db: DatabaseSync): void {
       enabled INTEGER NOT NULL DEFAULT 1,
       mode TEXT NOT NULL DEFAULT 'percent',
       amount REAL NOT NULL DEFAULT 0,
-      currency TEXT NOT NULL DEFAULT 'USD',
+      currency TEXT NOT NULL DEFAULT 'NGN',
       min_amount REAL NOT NULL DEFAULT 0,
       max_amount REAL NOT NULL DEFAULT 0,
       applies_when TEXT NOT NULL DEFAULT 'always',
@@ -111,7 +152,7 @@ function applyMigrationsAndExtendedTables(db: DatabaseSync): void {
       name TEXT NOT NULL,
       tier TEXT NOT NULL,
       price REAL NOT NULL DEFAULT 0,
-      currency TEXT NOT NULL DEFAULT 'USD',
+      currency TEXT NOT NULL DEFAULT 'NGN',
       commission_bonus_pct REAL NOT NULL DEFAULT 0,
       benefits_json TEXT NOT NULL DEFAULT '[]',
       is_active INTEGER NOT NULL DEFAULT 1
@@ -349,12 +390,89 @@ function applyMigrationsAndExtendedTables(db: DatabaseSync): void {
       processed_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS categories (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      slug TEXT NOT NULL UNIQUE,
+      parent_id TEXT,
+      image_url TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS promotions (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      subtitle TEXT NOT NULL DEFAULT '',
+      type TEXT NOT NULL,
+      code TEXT NOT NULL DEFAULT '',
+      discount_pct REAL NOT NULL DEFAULT 0,
+      discount_amount REAL NOT NULL DEFAULT 0,
+      min_order_amount REAL NOT NULL DEFAULT 0,
+      target_category TEXT NOT NULL DEFAULT '',
+      target_product_ids_json TEXT NOT NULL DEFAULT '[]',
+      banner_image_url TEXT NOT NULL DEFAULT '',
+      start_at TEXT NOT NULL,
+      end_at TEXT NOT NULL,
+      usage_limit INTEGER NOT NULL DEFAULT 0,
+      usage_count INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS homepage_sections (
+      section_key TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      subtitle TEXT NOT NULL DEFAULT '',
+      is_enabled INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      badge_text TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS support_tickets (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      user_name TEXT NOT NULL,
+      user_email TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'General',
+      order_id TEXT NOT NULL DEFAULT '',
+      message TEXT NOT NULL,
+      admin_reply TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'open',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS newsletter_subscribers (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      full_name TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'footer',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS cookie_preferences (
+      visitor_id TEXT PRIMARY KEY,
+      essential INTEGER NOT NULL DEFAULT 1,
+      analytics INTEGER NOT NULL DEFAULT 1,
+      marketing INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_suborders_order ON seller_suborders(order_id);
     CREATE INDEX IF NOT EXISTS idx_suborders_seller ON seller_suborders(seller_id);
     CREATE INDEX IF NOT EXISTS idx_shipments_code ON shipments(tracking_code);
     CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read);
     CREATE INDEX IF NOT EXISTS idx_aff_comm_user ON affiliate_commissions(affiliate_user_id, status);
     CREATE INDEX IF NOT EXISTS idx_email_queue_status ON email_queue(status, next_retry_at);
+    CREATE INDEX IF NOT EXISTS idx_categories_sort ON categories(sort_order, is_active);
+    CREATE INDEX IF NOT EXISTS idx_promotions_active ON promotions(is_active, start_at, end_at);
+    CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
+    CREATE INDEX IF NOT EXISTS idx_support_user ON support_tickets(user_id, status);
   `);
 }
 
@@ -797,6 +915,17 @@ function ensurePoliciesAndAdminPassword(db: DatabaseSync): void {
     db.prepare("UPDATE users SET password_hash = ? WHERE id = 'owner'").run(hashPassword('Cyprian'));
   }
 
+  // Clean up any legacy AI wording or version labels in existing policies
+  try {
+    db.prepare(`
+      UPDATE policies
+      SET full_terms = REPLACE(full_terms, ' (v1.0.0)', ''),
+          full_privacy = REPLACE(REPLACE(full_privacy, ' (v1.0.0)', ''), 'optional Mega AI shopping assistance (strictly controlled via your AI Privacy Consent toggle)', 'personalized shopping preferences'),
+          sections_json = REPLACE(sections_json, 'optional AI recommendations (with explicit opt-in consent)', 'personalized shopping recommendations')
+      WHERE full_terms LIKE '%v1.0.0%' OR full_privacy LIKE '%Mega AI%' OR sections_json LIKE '%AI recommendations%'
+    `).run();
+  } catch {}
+
   const existingPolicyCount = (db.prepare('SELECT COUNT(*) as c FROM policies').get() as { c: number }).c;
   if (existingPolicyCount > 0) return;
 
@@ -811,7 +940,7 @@ function ensurePoliciesAndAdminPassword(db: DatabaseSync): void {
       number: 2,
       title: 'Privacy Policy',
       summary: 'How Mega Store collects, encrypts, uses, and protects your personal & delivery data.',
-      body: 'Mega Store collects only data essential to process orders, deliver across Kogi State, verify accounts, and provide optional AI recommendations (with explicit opt-in consent). Passwords are salted and hashed with scrypt, profile images are isolated per user ID, and personal contact details are never sold to third parties.',
+      body: 'Mega Store collects only data essential to process orders, deliver across Kogi State, verify accounts, and provide personalized shopping recommendations. Passwords are salted and hashed with scrypt, profile images are isolated per user ID, and personal contact details are never sold to third parties.',
     },
     {
       number: 3,
@@ -823,13 +952,13 @@ function ensurePoliciesAndAdminPassword(db: DatabaseSync): void {
       number: 4,
       title: 'Product Information and Pricing',
       summary: 'Transparency on seller listings, stock availability, flash deals, and discounts.',
-      body: 'All prices, flash discounts, group-buy targets, and auction increments are displayed clearly prior to checkout. While sellers strive for accuracy in specifications and studio photos, occasional typographical or stock sync adjustments may occur before dispatch confirmation.',
+      body: 'All prices in Naira (₦), flash discounts, group-buy targets, and auction increments are displayed clearly prior to checkout. While sellers strive for accuracy in specifications and studio photos, occasional typographical or stock sync adjustments may occur before dispatch confirmation.',
     },
     {
       number: 5,
       title: 'Orders and Payments',
-      summary: 'Kogi State Delivery-Before-Pay and Paystack secure digital settlements.',
-      body: 'Mega Store supports Pay-on-Delivery across Lokoja and all Kogi LGA zones as well as verified Paystack card/bank payments. Every order generates an owner notification and a 6-digit delivery verification OTP.',
+      summary: 'Kogi State Delivery-Before-Pay, Bank Transfer verification, and Paystack digital settlements.',
+      body: 'Mega Store supports Pay-on-Delivery across Lokoja and all Kogi LGA zones, Bank Transfer with administrator payment verification, and verified Paystack card/bank payments. Every order generates an owner notification and a 6-digit delivery verification OTP.',
     },
     {
       number: 6,
@@ -846,8 +975,8 @@ function ensurePoliciesAndAdminPassword(db: DatabaseSync): void {
     {
       number: 8,
       title: 'Account Security',
-      summary: 'Strong 8+ character passwords, email verification, and 30-day session protection.',
-      body: 'Accounts require strong passwords combining uppercase, lowercase, digits, and special characters. Mega Store uses HTTP-only encrypted session tokens with a 30-day validity window and automated email verification for sensitive account updates.',
+      summary: 'Strong 8+ character passwords, email verification, and 15-day session protection.',
+      body: 'Accounts require strong passwords combining uppercase, lowercase, digits, and special characters. Mega Store uses HTTP-only encrypted session tokens with a 15-day persistent validity window and automated email verification for sensitive account updates.',
     },
     {
       number: 9,
@@ -858,25 +987,25 @@ function ensurePoliciesAndAdminPassword(db: DatabaseSync): void {
     {
       number: 10,
       title: 'Customer Support and Dispute Resolution',
-      summary: 'Direct buyer-seller messaging, dispute filing, and owner mediation.',
-      body: 'If any order discrepancy occurs, customers may message the seller or open a formal order dispute directly from Account Settings. Mega Store Owner Support reviews evidence, delivery OTP logs, and payment receipts to resolve claims fairly.',
+      summary: 'Direct buyer-seller messaging, support tickets, dispute filing, and owner mediation.',
+      body: 'If any order discrepancy occurs, customers may message the seller or open a support ticket or formal order dispute directly from Account Settings. Mega Store Owner Support reviews evidence, delivery OTP logs, and payment receipts to resolve claims fairly.',
     },
   ];
 
-  const fullTerms = `MEGA STORE COMPLETE TERMS AND CONDITIONS (v1.0.0)
+  const fullTerms = `MEGA STORE COMPLETE TERMS AND CONDITIONS
 
 1. Acceptance of Terms: Accessing Mega Store constitutes acceptance of these Terms and Conditions.
 2. Multi-Vendor Marketplace: Mega Store hosts official products and verified independent sellers. Sellers remain responsible for product authenticity, warranties, and timely dispatch.
-3. Kogi Delivery-Before-Pay & Online Checkout: Pay-on-Delivery orders require accurate phone reachability and recipient inspection upon courier arrival. Paystack orders are confirmed via server-side gateway verification.
+3. Kogi Delivery-Before-Pay, Bank Transfer & Online Checkout: Pay-on-Delivery orders require accurate phone reachability and recipient inspection upon courier arrival. Bank transfer orders await administrator verification before dispatch. Paystack orders are confirmed via server-side gateway verification.
 4. Affiliate & Commission Rules: Registered affiliates earn commissions on referred purchases once activated. Self-referral abuse or fraudulent traffic is prohibited.
 5. Intellectual Property & Acceptable Use: Users may not scrape catalogs, upload malicious files, or misrepresent verified vendor identities.`;
 
-  const fullPrivacy = `MEGA STORE COMPLETE PRIVACY POLICY (v1.0.0)
+  const fullPrivacy = `MEGA STORE COMPLETE PRIVACY POLICY
 
 1. Data We Collect: Name, email, phone number, Kogi State delivery addresses, order history, and optional customer profile photos stored securely in isolated per-user directories.
-2. How We Use Data: Order fulfillment, courier dispatch OTP confirmation, email verification, fraud prevention, and optional Mega AI shopping assistance (strictly controlled via your AI Privacy Consent toggle).
+2. How We Use Data: Order fulfillment, courier dispatch OTP confirmation, email verification, fraud prevention, and personalized shopping preferences.
 3. Storage & Security: Passwords are encrypted with random salts using scrypt. Uploaded profile pictures undergo binary magic-byte inspection and strict user-level ownership isolation.
-4. Your Rights: You may update your profile, replace or delete your profile photo, change your email or password, and toggle AI personalization consent anytime inside Account Settings.`;
+4. Your Rights: You may update your profile, replace or delete your profile photo, change your email or password, and manage cookie preferences anytime inside Account Settings.`;
 
   const now = '2026-12-07T00:00:00Z';
   db.prepare(
@@ -1516,7 +1645,7 @@ function seedInitialData(db: DatabaseSync): void {
     '+234 703 551 7740',
     'Okene / Okehi / Ogori',
     'Total Junction, Okene Central, Kogi State',
-    '1x Beats Studio3 Headphones ($459.00) + $5.00 Kogi Delivery',
+    '1x Beats Studio3 Headphones (₦459) + ₦5 Kogi Delivery',
     459,
     5,
     464,
@@ -1534,7 +1663,7 @@ function seedInitialData(db: DatabaseSync): void {
     '+234 812 880 1122',
     'Anyigba / Dekina',
     'Opposite KSU Main Gate, Anyigba, Kogi State',
-    '1x JBL Pulse 360 Speaker ($199.00) + $5.00 Kogi Delivery',
+    '1x JBL Pulse 360 Speaker (₦199) + ₦5 Kogi Delivery',
     199,
     5,
     204,
@@ -1603,7 +1732,7 @@ function seedInitialData(db: DatabaseSync): void {
   db.prepare(
     `INSERT INTO vip_packages (id, name, price, duration_days, benefits_json, free_delivery_threshold) VALUES
      ('vip-silver', 'Mega Silver VIP', 9.99, 30, '["5% Member Discount","Priority Lokoja Support","1.5x Loyalty Points"]', 100),
-     ('vip-gold', 'Mega Gold VIP', 19.99, 30, '["10% Member Discount","Early Flash Sale Access","Free Kogi Delivery ($50+)","2x Loyalty Points"]', 50),
+     ('vip-gold', 'Mega Gold VIP', 19.99, 30, '["10% Member Discount","Early Flash Sale Access","Free Kogi Delivery (₦50+)","2x Loyalty Points"]', 50),
      ('vip-platinum', 'Mega Platinum VIP', 39.99, 90, '["15% Exclusive Deals","Zero Kogi Delivery Fees","Dedicated Concierge","3x Loyalty Points"]', 0)`
   ).run();
 
@@ -1634,28 +1763,28 @@ function seedInitialData(db: DatabaseSync): void {
     `INSERT INTO admin_messages (id, sender, email, subject, preview, time, unread) VALUES
      ('msg-1', 'Ibrahim Bello', 'ibrahim.b@okene.ng', 'Pay-on-Delivery confirmation for #MS-1050 (Okene)', 'Ordered Beats Studio3 Headphones. Please dispatch via Lokoja-Okene rider.', '14m ago', 1),
      ('msg-2', 'Kemi Digital & Gadgets', 'kemi@digitalhub.ng', 'New Flash Sale Upload + Ad Share Ready', 'Uploaded JBuds Air & Apex Watch to Flash Sales. 10% platform ad share active.', '2h ago', 1),
-     ('msg-3', 'Lokoja Dispatch Hub', 'riders@megastore.com', 'Order #MS-1048 Delivered & Paid', 'Collected $243.55 (product + Lokoja delivery fee) on delivery from Sadiq Abdullahi.', '1d ago', 0)`
+     ('msg-3', 'Lokoja Dispatch Hub', 'riders@megastore.com', 'Order #MS-1048 Delivered & Paid', 'Collected ₦243.55 (product + Lokoja delivery fee) on delivery from Sadiq Abdullahi.', '1d ago', 0)`
   ).run();
 }
 
 function seedExtendedData(db: DatabaseSync): void {
   const now = new Date().toISOString();
 
-  // 1. Seed 8 Platform Charges
+  // 1. Seed 8 Platform Charges (NGN)
   const chargeCount = (db.prepare('SELECT COUNT(*) as c FROM platform_charges').get() as { c: number }).c;
   if (chargeCount === 0) {
     const insCharge = db.prepare(
       `INSERT INTO platform_charges (key, label, category, enabled, mode, amount, currency, min_amount, max_amount, applies_when, description, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
-    insCharge.run('customer_service_fee', 'Customer Platform / Service Fee', 'checkout', 1, 'percent', 2.5, 'USD', 0.5, 25, 'all_orders', 'Transparent marketplace protection & service fee shown clearly before checkout.', now);
-    insCharge.run('delivery_fee', 'Kogi Delivery Base & Weight Rule', 'delivery', 1, 'fixed', 3.0, 'USD', 0, 50, 'non_platinum_orders', 'Zone-based delivery fee + weight tier across Kogi State LGAs.', now);
-    insCharge.run('seller_commission', 'Seller Marketplace Commission', 'seller', 1, 'percent', 10.0, 'USD', 0, 5000, 'completed_orders', 'Platform commission deducted from seller gross item sales.', now);
-    insCharge.run('affiliate_registration_fee', 'Affiliate Membership Registration Fee', 'affiliate', 1, 'fixed', 15.0, 'USD', 15, 15, 'affiliate_upgrade', 'Standard verified affiliate network activation fee.', now);
-    insCharge.run('affiliate_premium_fee', 'Affiliate Premium Membership Fee', 'affiliate', 1, 'fixed', 39.0, 'USD', 39, 39, 'premium_affiliate', 'Premium affiliate tier with +3% bonus commission & priority payouts.', now);
-    insCharge.run('sponsored_product_ad_fee', 'Sponsored Product Advertising Fee', 'advertising', 1, 'fixed', 25.0, 'USD', 10, 500, 'per_campaign', 'Per-campaign sponsored catalog boost fee.', now);
-    insCharge.run('featured_store_ad_fee', 'Featured Store Advertising Fee', 'advertising', 1, 'fixed', 49.0, 'USD', 20, 500, 'featured_store', 'Homepage Verified Vendor Spotlight placement fee.', now);
-    insCharge.run('promotional_campaign_fee', 'Promotional Campaign Fee', 'advertising', 1, 'fixed', 19.0, 'USD', 5, 300, 'flash_or_banner', 'Homepage promotional hero banner or flash sale boost fee.', now);
+    insCharge.run('customer_service_fee', 'Customer Platform / Service Fee', 'checkout', 1, 'percent', 2.5, 'NGN', 0.5, 25, 'all_orders', 'Transparent marketplace protection & service fee shown clearly before checkout.', now);
+    insCharge.run('delivery_fee', 'Kogi Delivery Base & Weight Rule', 'delivery', 1, 'fixed', 3.0, 'NGN', 0, 50, 'non_platinum_orders', 'Zone-based delivery fee + weight tier across Kogi State LGAs.', now);
+    insCharge.run('seller_commission', 'Seller Marketplace Commission', 'seller', 1, 'percent', 10.0, 'NGN', 0, 5000, 'completed_orders', 'Platform commission deducted from seller gross item sales.', now);
+    insCharge.run('affiliate_registration_fee', 'Affiliate Membership Registration Fee', 'affiliate', 1, 'fixed', 15.0, 'NGN', 15, 15, 'affiliate_upgrade', 'Standard verified affiliate network activation fee.', now);
+    insCharge.run('affiliate_premium_fee', 'Affiliate Premium Membership Fee', 'affiliate', 1, 'fixed', 39.0, 'NGN', 39, 39, 'premium_affiliate', 'Premium affiliate tier with +3% bonus commission & priority payouts.', now);
+    insCharge.run('sponsored_product_ad_fee', 'Sponsored Product Advertising Fee', 'advertising', 1, 'fixed', 25.0, 'NGN', 10, 500, 'per_campaign', 'Per-campaign sponsored catalog boost fee.', now);
+    insCharge.run('featured_store_ad_fee', 'Featured Store Advertising Fee', 'advertising', 1, 'fixed', 49.0, 'NGN', 20, 500, 'featured_store', 'Homepage Verified Vendor Spotlight placement fee.', now);
+    insCharge.run('promotional_campaign_fee', 'Promotional Campaign Fee', 'advertising', 1, 'fixed', 19.0, 'NGN', 5, 300, 'flash_or_banner', 'Homepage promotional hero banner or flash sale boost fee.', now);
   }
 
   // 2. Seed Kogi Delivery Zones
@@ -1681,15 +1810,15 @@ function seedExtendedData(db: DatabaseSync): void {
     }
   }
 
-  // 3. Seed Affiliate Plans
+  // 3. Seed Affiliate Plans (NGN)
   const planCount = (db.prepare('SELECT COUNT(*) as c FROM affiliate_plans').get() as { c: number }).c;
   if (planCount === 0) {
     const insPlan = db.prepare(
       'INSERT INTO affiliate_plans (id, name, tier, price, currency, commission_bonus_pct, benefits_json, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)'
     );
-    insPlan.run('aff-free', 'Starter Affiliate (Free)', 'free', 0, 'USD', 0, JSON.stringify(['Browse public affiliate catalog', 'Track clicks & orders in real time', '14-day attribution window']));
-    insPlan.run('aff-standard', 'Standard Verified Affiliate', 'standard', 15, 'USD', 1, JSON.stringify(['+1% commission bonus across products', 'Verified Affiliate badge', 'Custom product tracking links', 'Paystack bank payouts enabled']));
-    insPlan.run('aff-premium', 'Premium Pro Affiliate', 'premium', 39, 'USD', 3, JSON.stringify(['+3% commission boost on all eligible items', 'Priority same-day payout approvals', 'Early access to Flash Sale promos', 'Dedicated campaign analytics']));
+    insPlan.run('aff-free', 'Starter Affiliate (Free)', 'free', 0, 'NGN', 0, JSON.stringify(['Browse public affiliate catalog', 'Track clicks & orders in real time', '14-day attribution window']));
+    insPlan.run('aff-standard', 'Standard Verified Affiliate', 'standard', 15, 'NGN', 1, JSON.stringify(['+1% commission bonus across products', 'Verified Affiliate badge', 'Custom product tracking links', 'Paystack bank payouts enabled']));
+    insPlan.run('aff-premium', 'Premium Pro Affiliate', 'premium', 39, 'NGN', 3, JSON.stringify(['+3% commission boost on all eligible items', 'Priority same-day payout approvals', 'Early access to Flash Sale promos', 'Dedicated campaign analytics']));
   }
 
   // 4. Marketing Integrations default row
@@ -1698,7 +1827,83 @@ function seedExtendedData(db: DatabaseSync): void {
      VALUES ('default', '', '', 0, '', '', '', ?)`
   ).run(now);
 
-  // 5. Seed Affiliate Links & Commissions for KEMI10
+  // 5. Seed Bank Transfer Instructions in platform_settings
+  db.prepare("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('bank_transfer_bank', 'Moniepoint Microfinance Bank / Zenith Bank')").run();
+  db.prepare("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('bank_transfer_account_name', 'Mega Store Official Marketplace')").run();
+  db.prepare("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('bank_transfer_account_number', '8025550199')").run();
+
+  // 6. Seed Categories (18 major departments + existing catalog categories, preserving custom ones)
+  const insCat = db.prepare(
+    `INSERT OR IGNORE INTO categories (id, name, slug, parent_id, image_url, description, sort_order, is_active, created_at)
+     VALUES (?, ?, ?, NULL, ?, ?, ?, 1, ?)`
+  );
+  const defaultCats: Array<[string, string, string, string, string, number]> = [
+    ['cat-phones', 'Phones and Tablets', 'phones', '/src/assets/images/prod_smartphone_pro_1796684383182.jpg', 'Smartphones, tablets, wearables & mobile gear', 1],
+    ['cat-electronics', 'Electronics', 'electronics', '/src/assets/images/prod_headphones_luxe_1796679022861.jpg', 'Audio, TVs, cameras, speakers & smart gadgets', 2],
+    ['cat-computing', 'Computing', 'computing', '/src/assets/images/prod_laptop_pro_1796679023904.jpg', 'MacBooks, laptops, desktops & peripherals', 3],
+    ['cat-home-office', 'Home and Office', 'home-office', '/src/assets/images/prod_plant_pot_1796684382955.jpg', 'Home decor, desk essentials & office gear', 4],
+    ['cat-fashion', 'Fashion', 'fashion', '/src/assets/images/prod_sneaker_knit_1796684396680.jpg', 'Sneakers, apparel, eyewear & lifestyle fashion', 5],
+    ['cat-womens-fashion', "Women's Fashion", 'womens-fashion', '/src/assets/images/hero_slide_lady_fashion_1796683089860.jpg', 'Dresses, handbags, heels & women apparel', 6],
+    ['cat-mens-fashion', "Men's Fashion", 'mens-fashion', '/src/assets/images/prod_jacket_overshirt_1796684396847.jpg', 'Shirts, sneakers, watches & menswear', 7],
+    ['cat-appliances', 'Appliances', 'appliances', '/src/assets/images/prod_coffee_brewer_1796679023287.jpg', 'Coffee brewers, kitchen & home appliances', 8],
+    ['cat-supermarket', 'Supermarket', 'supermarket', '/src/assets/images/hero_slide_products_clean_2_1796683090581.jpg', 'Groceries, household packs & pantry staples', 9],
+    ['cat-beauty', 'Health and Beauty', 'health-beauty', '/src/assets/images/prod_perfume_velvet_1796679023639.jpg', 'Skincare, fragrances, wellness & grooming', 10],
+    ['cat-baby', 'Baby Products', 'baby-products', '/src/assets/images/prod_plant_pot_1796684382955.jpg', 'Baby care, feeding, strollers & diapers', 11],
+    ['cat-gaming', 'Gaming', 'gaming', '/src/assets/images/prod_speaker_pulse_1796684383554.jpg', 'Consoles, gaming audio & RGB peripherals', 12],
+    ['cat-sports', 'Sports', 'sports', '/src/assets/images/prod_smartwatch_apex_1796679023339.jpg', 'Fitness trackers, runners & training gear', 13],
+    ['cat-automotive', 'Automotive', 'automotive', '/src/assets/images/hero_slide_products_clean_1_1796683089229.jpg', 'Car electronics, chargers & auto care', 14],
+    ['cat-accessories', 'Accessories', 'accessories', '/src/assets/images/prod_sunglasses_1796684383372.jpg', 'Sunglasses, mice, watches & everyday carry', 15],
+    ['cat-power', 'Power and Electrical', 'power-electrical', '/src/assets/images/prod_powerbank_pack_1796684397680.jpg', 'Powerbanks, inverters, solar & surge protectors', 16],
+    ['cat-furniture', 'Furniture', 'furniture', '/src/assets/images/hero_slide_market_hub_1796683090185.jpg', 'Living room, bedroom & ergonomic office chairs', 17],
+    ['cat-toys', 'Toys and Games', 'toys-games', '/src/assets/images/prod_homepod_speaker_1796684397252.jpg', 'Board games, educational kits & family fun', 18],
+  ];
+  for (const [id, name, slug, img, desc, order] of defaultCats) {
+    insCat.run(id, name, slug, img, desc, order, now);
+  }
+
+  // 7. Seed Promotions & Coupons
+  const promoCount = (db.prepare('SELECT COUNT(*) as c FROM promotions').get() as { c: number }).c;
+  if (promoCount === 0) {
+    const insPromo = db.prepare(
+      `INSERT INTO promotions (id, title, subtitle, type, code, discount_pct, discount_amount, min_order_amount, target_category, banner_image_url, start_at, end_at, usage_limit, is_active, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+    );
+    const future30d = new Date(Date.now() + 30 * 86400000).toISOString();
+    const future7d = new Date(Date.now() + 7 * 86400000).toISOString();
+    insPromo.run('promo-alex15', 'Welcome Coupon 15% Off', 'Apply code ALEX15 on orders from ₦100', 'coupon', 'ALEX15', 15, 0, 100, '', '', now, future30d, 0, now);
+    insPromo.run('promo-kogi10', 'Kogi Celebration 10% Off', 'Instant 10% discount code KOGI10 at checkout', 'coupon', 'KOGI10', 10, 0, 50, '', '', now, future30d, 0, now);
+    insPromo.run('promo-b2g1', 'Buy 2 Get 1 Free Accessories & Audio', 'Add 3+ qualifying items in Accessories or Audio and pay for 2', 'buy2get1', 'BUY2GET1', 0, 0, 0, 'Accessories', '', now, future7d, 0, now);
+    insPromo.run('promo-holiday', 'Kogi Season Flash & Holiday Sale', 'Special markdowns across Wearables, Fragrance & Electronics', 'holiday', '', 12, 0, 150, 'Wearables', '', now, future7d, 0, now);
+  }
+
+  // 8. Seed Homepage Sections
+  const hpCount = (db.prepare('SELECT COUNT(*) as c FROM homepage_sections').get() as { c: number }).c;
+  if (hpCount === 0) {
+    const insHp = db.prepare(
+      `INSERT INTO homepage_sections (section_key, title, subtitle, is_enabled, sort_order, badge_text) VALUES (?, ?, ?, 1, ?, ?)`
+    );
+    const sections = [
+      ['flash_sales', 'Flash Sales', 'Limited-time Naira markdowns with live countdown', 1, 'LIVE NOW'],
+      ['featured_categories', 'Featured Departments', 'Explore verified departments across electronics, fashion & home', 2, ''],
+      ['buy2_get1', 'Buy 2 Get 1 Free & Multi-Buy', 'Automatic bundle savings on qualifying marketplace items', 3, 'BUY 2 GET 1'],
+      ['trending_products', 'Trending Now', 'Most-viewed and fastest-moving picks this week', 4, 'HOT'],
+      ['best_selling', 'Best-Selling Products', 'Top-purchased favourites across Lokoja & Kogi State', 5, 'TOP PICKS'],
+      ['sponsored_products', 'Sponsored Spotlight', 'Promoted listings from verified marketplace merchants', 6, 'SPONSORED'],
+      ['customer_favourites', 'Customer Favourites', 'Highest-rated picks loved by verified buyers', 7, '4.8+ RATED'],
+      ['new_arrivals', 'New Arrivals', 'Freshly stocked gadgets, fashion, beauty & appliances', 8, 'NEW'],
+      ['official_brands', 'Official Brand Stores', 'Shop directly from verified flagship stores & vendors', 9, 'VERIFIED'],
+      ['holiday_sales', 'Holiday & Seasonal Sales', 'Festive price drops & Kogi celebration deals', 10, 'SEASONAL'],
+      ['recommended', 'Recommended For You', 'Tailored marketplace selections based on top categories', 11, ''],
+      ['recently_viewed', 'Recently Viewed Products', 'Pick up right where you left off', 12, ''],
+      ['special_offers', 'Special Offers & Coupons', 'Claim active discount codes and limited-time bundles', 13, 'COUPONS'],
+      ['customer_reviews', 'Verified Customer Reviews', 'Real ratings from buyers across Nigeria', 14, 'TRUSTED'],
+    ] as const;
+    for (const [k, t, s, o, b] of sections) {
+      insHp.run(k, t, s, o, b);
+    }
+  }
+
+  // 9. Seed Affiliate Links & Commissions for KEMI10
   const linkCount = (db.prepare('SELECT COUNT(*) as c FROM affiliate_links').get() as { c: number }).c;
   if (linkCount === 0) {
     db.prepare(
@@ -1716,15 +1921,14 @@ function seedExtendedData(db: DatabaseSync): void {
     ).run(now, now, new Date(Date.now() + 3 * 86400000).toISOString());
   }
 
-  // 6. Backfill Seller Suborders, Shipments & Tracking Events for seeded orders
+  // 10. Backfill Seller Suborders, Shipments & Tracking Events for seeded orders
   const subCount = (db.prepare('SELECT COUNT(*) as c FROM seller_suborders').get() as { c: number }).c;
   if (subCount === 0) {
-    // MS-1048: Delivered
     db.prepare(
       `INSERT INTO seller_suborders (id, order_id, seller_id, seller_name, items_json, subtotal, delivery_fee, platform_commission, seller_net, status, tracking_code, courier_id, courier_name, created_at, updated_at)
        VALUES (?, 'MS-1048', 'seller-kemi', 'Kemi Digital & Gadgets', ?, 199, 3, 19.9, 179.1, 'Delivered', 'MEGA-2026-1048KEMI', 'agent-musa', 'Musa Ibrahim (Kogi Dispatch Rider)', '2026-12-05T14:22:00Z', '2026-12-06T16:00:00Z')`
     ).run('sub-MS-1048-seller-kemi', JSON.stringify([{ productId: 'prod-apex-watch', name: 'Apex Pro Smartwatch', price: 199, quantity: 1 }]));
-    db.prepare("UPDATE orders SET tracking_code = 'MEGA-2026-1048KEMI' WHERE id = 'MS-1048'").run();
+    db.prepare("UPDATE orders SET tracking_code = 'MEGA-2026-1048KEMI', invoice_number = 'INV-MS-1048', payment_verified = 1 WHERE id = 'MS-1048'").run();
 
     db.prepare(
       `INSERT INTO shipments (id, order_id, suborder_id, tracking_code, seller_id, customer_email, kogi_zone, shipping_address, status, courier_id, courier_name, courier_phone, gps_active, estimated_delivery_at, delivered_at, created_at, updated_at)
@@ -1749,12 +1953,11 @@ function seedExtendedData(db: DatabaseSync): void {
       insTe.run(`te-1048-${idx}`, 'shp-1048', 'MEGA-2026-1048KEMI', st[0], st[1], st[2], st[3], 'seller', 'Mega Store Express', st[4]);
     });
 
-    // MS-1049: Out for Delivery
     db.prepare(
       `INSERT INTO seller_suborders (id, order_id, seller_id, seller_name, items_json, subtotal, delivery_fee, platform_commission, seller_net, status, tracking_code, courier_id, courier_name, created_at, updated_at)
        VALUES (?, 'MS-1049', 'seller-kemi', 'Kemi Digital & Gadgets', ?, 199, 5, 19.9, 179.1, 'Out for Delivery', 'MEGA-2026-1049KEMI', 'agent-musa', 'Musa Ibrahim (Kogi Dispatch Rider)', '2026-12-06T11:05:00Z', '2026-12-07T08:40:00Z')`
     ).run('sub-MS-1049-seller-kemi', JSON.stringify([{ productId: 'prod-jbl-speaker', name: 'JBL Pulse 360 Speaker', price: 199, quantity: 1 }]));
-    db.prepare("UPDATE orders SET tracking_code = 'MEGA-2026-1049KEMI' WHERE id = 'MS-1049'").run();
+    db.prepare("UPDATE orders SET tracking_code = 'MEGA-2026-1049KEMI', invoice_number = 'INV-MS-1049' WHERE id = 'MS-1049'").run();
     db.prepare(
       `INSERT INTO shipments (id, order_id, suborder_id, tracking_code, seller_id, customer_email, kogi_zone, shipping_address, status, courier_id, courier_name, courier_phone, gps_active, estimated_delivery_at, created_at, updated_at)
        VALUES ('shp-1049', 'MS-1049', 'sub-MS-1049-seller-kemi', 'MEGA-2026-1049KEMI', 'seller-kemi', 'grace.o@anyigba.ng', 'Anyigba / Dekina', 'Opposite KSU Main Gate, Anyigba, Kogi State', 'Out for Delivery', 'agent-musa', 'Musa Ibrahim (Kogi Dispatch Rider)', '+234 805 771 2201', 0, '2026-12-08T14:00:00Z', '2026-12-06T11:05:00Z', '2026-12-07T08:40:00Z')`
@@ -1772,19 +1975,19 @@ function seedExtendedData(db: DatabaseSync): void {
       insTe.run(`te-1049-${idx}`, 'shp-1049', 'MEGA-2026-1049KEMI', st[0], st[1], st[2], st[3], 'delivery_agent', 'Musa Ibrahim', st[4]);
     });
 
-    // MS-1050: New Order awaiting acceptance (tracking code not yet issued)
     db.prepare(
       `INSERT INTO seller_suborders (id, order_id, seller_id, seller_name, items_json, subtotal, delivery_fee, platform_commission, seller_net, status, tracking_code, created_at, updated_at)
        VALUES (?, 'MS-1050', 'owner', 'Mega Store Official', ?, 459, 5, 45.9, 413.1, 'New Orders', NULL, '2026-12-07T09:40:00Z', '2026-12-07T09:40:00Z')`
     ).run('sub-MS-1050-owner', JSON.stringify([{ productId: 'prod-beats-studio', name: 'Beats Studio3 Headphones', price: 459, quantity: 1 }]));
+    db.prepare("UPDATE orders SET invoice_number = 'INV-MS-1050' WHERE id = 'MS-1050'").run();
   }
 
-  // 7. Seed default Flash Announcement & Internal Ad Banner
+  // 11. Seed default Flash Announcement & Internal Ad Banner
   const annCount = (db.prepare('SELECT COUNT(*) as c FROM flash_announcements').get() as { c: number }).c;
   if (annCount === 0) {
     db.prepare(
       `INSERT INTO flash_announcements (id, headline, content, image_url, cta_label, cta_url, audience, placement, publish_at, expiry_at, max_impressions_per_user, is_active, created_at)
-       VALUES ('ann-1', 'Kogi State Flash Clearance & Same-Day Dispatch', 'Order before 2 PM for same-day Lokoja Delivery Before Pay or instant verified Paystack checkout.', '', 'Shop Flash Sales', '#categories', 'all', 'top_banner', ?, ?, 5, 1, ?)`
+       VALUES ('ann-1', 'Kogi State Flash Clearance & Same-Day Dispatch', 'Order before 2 PM for same-day Lokoja Delivery Before Pay, verified Bank Transfer, or Paystack checkout.', '', 'Shop Flash Sales', '#categories', 'all', 'top_banner', ?, ?, 5, 1, ?)`
     ).run(now, new Date(Date.now() + 30 * 86400000).toISOString(), now);
   }
 
@@ -1792,7 +1995,7 @@ function seedExtendedData(db: DatabaseSync): void {
   if (bannerCount === 0) {
     db.prepare(
       `INSERT INTO ad_banners (id, title, subtitle, image_url, cta_label, target_url, placement, seller_id, package_type, fee_paid, impressions, clicks, is_active, expires_at, created_at)
-       VALUES ('ban-1', 'Become a Verified Mega Store Affiliate Partner', 'Promote top-selling gadgets & fashion items and earn automated 5%-30% commissions on every confirmed sale.', '/src/assets/images/prod_headphones_luxe_1796679022861.jpg', 'Join Affiliate Network', '#seller-hub', 'homepage_banner', 'owner', 'promotional_banner', 0, 120, 14, 1, ?, ?)`
+       VALUES ('ban-1', 'Become a Verified Mega Store Affiliate Partner', 'Promote top-selling gadgets & fashion items and earn automated 5%-30% commissions in Naira (₦) on every confirmed sale.', '/src/assets/images/prod_headphones_luxe_1796679022861.jpg', 'Join Affiliate Network', '#seller-hub', 'homepage_banner', 'owner', 'promotional_banner', 0, 120, 14, 1, ?, ?)`
     ).run(new Date(Date.now() + 60 * 86400000).toISOString(), now);
   }
 }

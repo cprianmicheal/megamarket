@@ -1,6 +1,8 @@
 import {
   AdminMessage,
   AdminTodo,
+  CategoryItem,
+  HomepageSectionConfig,
   KogiZone,
   Order,
   OrderMessage,
@@ -79,7 +81,45 @@ export const HERO_SLIDES: HeroSlide[] = [
 ];
 
 export const PLATFORM_COMMISSION_PCT = 10;
-export const AFFILIATE_ACTIVATION_FEE = 15; // One-time affiliate registration/commission fee ($)
+export const AFFILIATE_ACTIVATION_FEE = 15; // One-time affiliate registration/commission fee (₦)
+
+export const DEFAULT_HOMEPAGE_SECTIONS: HomepageSectionConfig[] = [
+  { sectionKey: 'flash_sales', title: 'Flash Sales', subtitle: 'Limited-time Naira markdowns with live countdown', isEnabled: true, sortOrder: 1, badgeText: 'LIVE NOW' },
+  { sectionKey: 'featured_categories', title: 'Featured Departments', subtitle: 'Explore verified departments across electronics, fashion & home', isEnabled: true, sortOrder: 2 },
+  { sectionKey: 'buy2_get1', title: 'Buy 2 Get 1 Free & Multi-Buy', subtitle: 'Automatic bundle savings on qualifying marketplace items', isEnabled: true, sortOrder: 3, badgeText: 'BUY 2 GET 1' },
+  { sectionKey: 'trending_products', title: 'Trending Now', subtitle: 'Most-viewed and fastest-moving picks this week', isEnabled: true, sortOrder: 4 },
+  { sectionKey: 'best_selling', title: 'Best-Selling Products', subtitle: 'Top-purchased favourites across Lokoja & Kogi State', isEnabled: true, sortOrder: 5 },
+  { sectionKey: 'sponsored_products', title: 'Sponsored Spotlight', subtitle: 'Promoted listings from verified marketplace merchants', isEnabled: true, sortOrder: 6, badgeText: 'SPONSORED' },
+  { sectionKey: 'customer_favourites', title: 'Customer Favourites', subtitle: 'Highest-rated picks loved by verified buyers', isEnabled: true, sortOrder: 7 },
+  { sectionKey: 'new_arrivals', title: 'New Arrivals', subtitle: 'Freshly stocked gadgets, fashion, beauty & appliances', isEnabled: true, sortOrder: 8 },
+  { sectionKey: 'official_brands', title: 'Official Brand Stores', subtitle: 'Shop directly from verified flagship stores & vendors', isEnabled: true, sortOrder: 9 },
+  { sectionKey: 'holiday_sales', title: 'Holiday & Seasonal Sales', subtitle: 'Festive price drops & Kogi celebration deals', isEnabled: true, sortOrder: 10 },
+  { sectionKey: 'recommended', title: 'Recommended For You', subtitle: 'Tailored marketplace selections based on top categories', isEnabled: true, sortOrder: 11 },
+  { sectionKey: 'recently_viewed', title: 'Recently Viewed Products', subtitle: 'Pick up right where you left off', isEnabled: true, sortOrder: 12 },
+  { sectionKey: 'special_offers', title: 'Special Offers & Coupons', subtitle: 'Claim active discount codes and limited-time bundles', isEnabled: true, sortOrder: 13 },
+  { sectionKey: 'customer_reviews', title: 'Verified Customer Reviews', subtitle: 'Real ratings from buyers across Nigeria', isEnabled: true, sortOrder: 14 },
+];
+
+export const DEFAULT_CATEGORIES: CategoryItem[] = [
+  { id: 'cat-phones', name: 'Phones and Tablets', slug: 'phones', sortOrder: 1, isActive: true, description: 'Smartphones, tablets, wearables & mobile gear' },
+  { id: 'cat-electronics', name: 'Electronics', slug: 'electronics', sortOrder: 2, isActive: true, description: 'TVs, audio systems, cameras & smart devices' },
+  { id: 'cat-computing', name: 'Computing', slug: 'computing', sortOrder: 3, isActive: true, description: 'Laptops, MacBooks, mice & office workstations' },
+  { id: 'cat-home-office', name: 'Home and Office', slug: 'home-office', sortOrder: 4, isActive: true, description: 'Decor, indoor planters, desk & home tools' },
+  { id: 'cat-fashion', name: 'Fashion', slug: 'fashion', sortOrder: 5, isActive: true, description: 'Sneakers, apparel, eyewear & lifestyle wear' },
+  { id: 'cat-womens-fashion', name: "Women's Fashion", slug: 'womens-fashion', sortOrder: 6, isActive: true, description: 'Dresses, handbags, heels & women apparel' },
+  { id: 'cat-mens-fashion', name: "Men's Fashion", slug: 'mens-fashion', sortOrder: 7, isActive: true, description: 'Shirts, sneakers, watches & menswear' },
+  { id: 'cat-appliances', name: 'Appliances', slug: 'appliances', sortOrder: 8, isActive: true, description: 'Kitchen brewers, home appliances & essentials' },
+  { id: 'cat-supermarket', name: 'Supermarket', slug: 'supermarket', sortOrder: 9, isActive: true, description: 'Pantry staples, beverages & household packs' },
+  { id: 'cat-beauty', name: 'Health and Beauty', slug: 'health-beauty', sortOrder: 10, isActive: true, description: 'Perfumes, skincare & personal grooming' },
+  { id: 'cat-baby', name: 'Baby Products', slug: 'baby-products', sortOrder: 11, isActive: true, description: 'Baby care, feeding, strollers & diapers' },
+  { id: 'cat-gaming', name: 'Gaming', slug: 'gaming', sortOrder: 12, isActive: true, description: 'Consoles, headsets & gaming peripherals' },
+  { id: 'cat-sports', name: 'Sports', slug: 'sports', sortOrder: 13, isActive: true, description: 'Runners, smartwatches & training essentials' },
+  { id: 'cat-automotive', name: 'Automotive', slug: 'automotive', sortOrder: 14, isActive: true, description: 'Car electronics, chargers & maintenance gear' },
+  { id: 'cat-accessories', name: 'Accessories', slug: 'accessories', sortOrder: 15, isActive: true, description: 'Sunglasses, powerbanks, bags & everyday carry' },
+  { id: 'cat-power', name: 'Power and Electrical', slug: 'power-electrical', sortOrder: 16, isActive: true, description: 'Powerbanks, inverters, solar & surge protectors' },
+  { id: 'cat-furniture', name: 'Furniture', slug: 'furniture', sortOrder: 17, isActive: true, description: 'Living room, bedroom & ergonomic chairs' },
+  { id: 'cat-toys', name: 'Toys and Games', slug: 'toys-games', sortOrder: 18, isActive: true, description: 'Board games, educational kits & family fun' },
+];
 
 export const KOGI_DELIVERY_ZONES: KogiZone[] = [
   { id: 'lokoja', name: 'Lokoja (State Capital)', deliveryFee: 3, eta: 'Same Day · 2–5 hrs' },
@@ -100,7 +140,7 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     fullName: 'Cyprian (Store Owner)',
     email: 'owner@megastore.com',
     phone: '+234 800 555 0199',
-    password: 'cyprian2026',
+    password: 'Cyprian',
     role: 'both',
     businessName: 'Mega Store Official',
     affiliateCode: 'MEGAOWNER',
@@ -610,7 +650,7 @@ export const INITIAL_ORDER_MESSAGES: OrderMessage[] = [
     buyerPhone: '+234 703 551 7740',
     kogiZone: 'Okene / Okehi / Ogori',
     deliveryAddress: 'Total Junction, Okene Central, Kogi State',
-    summary: '1x Beats Studio3 Headphones ($459.00) + $5.00 Kogi Delivery',
+    summary: '1x Beats Studio3 Headphones (₦459.00) + ₦5.00 Kogi Delivery',
     productAmount: 459,
     deliveryFee: 5,
     totalDueOnDelivery: 464,
@@ -628,7 +668,7 @@ export const INITIAL_ORDER_MESSAGES: OrderMessage[] = [
     buyerPhone: '+234 812 880 1122',
     kogiZone: 'Anyigba / Dekina',
     deliveryAddress: 'Opposite KSU Main Gate, Anyigba, Kogi State',
-    summary: '1x JBL Pulse 360 Speaker ($199.00) + $5.00 Kogi Delivery',
+    summary: '1x JBL Pulse 360 Speaker (₦199.00) + ₦5.00 Kogi Delivery',
     productAmount: 199,
     deliveryFee: 5,
     totalDueOnDelivery: 204,
@@ -693,7 +733,7 @@ export const INITIAL_MESSAGES: AdminMessage[] = [
     sender: 'Lokoja Dispatch Hub',
     email: 'riders@megastore.com',
     subject: 'Order #MS-1048 Delivered & Paid',
-    preview: 'Collected $243.55 (product + Lokoja delivery fee) on delivery from Sadiq Abdullahi.',
+    preview: 'Collected ₦243.55 (product + Lokoja delivery fee) on delivery from Sadiq Abdullahi.',
     time: '1d ago',
     unread: false,
   },

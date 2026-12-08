@@ -3,28 +3,33 @@ import {
   ArrowRight,
   Award,
   BadgeCheck,
+  Bell,
   Bookmark,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Compass,
+  Cookie,
   Crown,
   Flame,
   Gavel,
   Gift,
   GitCompare,
   Heart,
+  HelpCircle,
   Home,
   LayoutGrid,
   LogIn,
   LogOut,
+  Mail,
   MapPin,
   Mic,
   Package,
   Radio,
   Search,
   Settings,
+  ShieldCheck,
   ShoppingBag,
-  Sparkles,
   Star,
   Store,
   Tag,
@@ -34,40 +39,65 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { BUNDLE_ITEMS, HERO_SLIDES, MEGA_STORE_LOGO } from '../data/initialStoreData';
 import {
+  BUNDLE_ITEMS,
+  DEFAULT_CATEGORIES,
+  DEFAULT_HOMEPAGE_SECTIONS,
+  HERO_SLIDES,
+  MEGA_STORE_LOGO,
+} from '../data/initialStoreData';
+import { apiRequest } from '../lib/api';
+import { formatNaira, formatNairaCompact } from '../lib/currency';
+import {
+  AdBanner,
   AuctionItem,
+  CategoryItem,
+  FlashAnnouncement,
   GroupBuyCampaign,
+  HomepageSectionConfig,
   LiveSession,
+  NotificationItem,
   Order,
   OrderMessage,
   OrderStatus,
   PlatformSettings,
   PriceAlert,
   Product,
+  PromotionCampaign,
   RewardChallenge,
+  SellerSuborder,
   SellerSummary,
   ServiceConfigStatus,
   StorefrontTab,
   UserAccount,
   VipPackage,
 } from '../types/store';
+import { OrderInvoiceButton } from './AdminAdvancedModules';
 import {
   AccountSettingsView,
   DeliveryPortalView,
-  MegaAiVisualSearchView,
   MegaAuctionView,
   MegaLiveView,
   MegaTogetherView,
   ProductCompareModal,
+  PromotionsShowcaseView,
   SellerStorefrontView,
 } from './MarketplaceModules';
+import { OrderTrackingView } from './OrderTrackingView';
 import { ProductArtwork } from './ProductArtwork';
 import { SellerAffiliateHub } from './SellerAffiliateHub';
 import { UserAvatar } from './UserAvatar';
 
 interface StorefrontViewProps {
   products: Product[];
+  categories?: CategoryItem[];
+  promotions?: PromotionCampaign[];
+  homepageSections?: HomepageSectionConfig[];
+  adBanners?: AdBanner[];
+  flashAnnouncements?: FlashAnnouncement[];
+  notifications?: NotificationItem[];
+  suborders?: SellerSuborder[];
+  liveRevision?: number;
   wishlistIds: string[];
   recentlyViewedIds: string[];
   cartCount: number;
@@ -99,10 +129,16 @@ interface StorefrontViewProps {
   activeSellerStoreId: string | null;
   onSetActiveTab: (tab: StorefrontTab) => void;
   onOpenSellerStorefront: (sellerId: string) => void;
+  onOpenAdminPanel?: () => void;
   onOpenAuth: (mode: 'login' | 'register' | 'forgot') => void;
   onLogout: () => void;
   onToggleWishlist: (id: string) => void;
-  onAddToCart: (productId: string, quantity?: number) => void;
+  onAddToCart: (
+    productId: string,
+    quantity?: number,
+    selectedColor?: string,
+    selectedSize?: string
+  ) => void;
   onAddBundleToCart: () => void;
   onOpenCart: () => void;
   onSelectProduct: (product: Product) => void;
@@ -120,7 +156,7 @@ interface StorefrontViewProps {
   onPayAffiliateFee: (userId: string) => Promise<void>;
   onCopyAffiliateLink: (code: string) => void;
   onToggleFollowSeller: (sellerId: string) => Promise<void>;
-  onToggleAiPrivacy: (consent: boolean) => Promise<void>;
+  onToggleAiPrivacy?: (consent: boolean) => Promise<void>;
   onUserUpdated: (user: UserAccount) => void;
   onRefreshBootstrap: () => Promise<void>;
   onClaimGroupOrder: (gb: GroupBuyCampaign) => void;
@@ -129,8 +165,18 @@ interface StorefrontViewProps {
   onToggleCompare: (productId: string) => void;
 }
 
+const ITEMS_PER_PAGE = 12;
+
 export const StorefrontView: React.FC<StorefrontViewProps> = ({
   products,
+  categories: propCategories = [],
+  promotions = [],
+  homepageSections: propHomepageSections = [],
+  adBanners = [],
+  flashAnnouncements = [],
+  notifications = [],
+  suborders = [],
+  liveRevision = 0,
   wishlistIds,
   recentlyViewedIds,
   cartCount,
@@ -155,6 +201,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   activeSellerStoreId,
   onSetActiveTab,
   onOpenSellerStorefront,
+  onOpenAdminPanel,
   onOpenAuth,
   onLogout,
   onToggleWishlist,
@@ -172,7 +219,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   onPayAffiliateFee,
   onCopyAffiliateLink,
   onToggleFollowSeller,
-  onToggleAiPrivacy,
   onUserUpdated,
   onRefreshBootstrap,
   onClaimGroupOrder,
@@ -182,24 +228,42 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [selectedSubcategory, setSelectedSubcategory] = useState<string>('All');
   const [selectedBrand, setSelectedBrand] = useState<string>('All');
   const [minRating, setMinRating] = useState<number>(0);
-  const [maxPrice, setMaxPrice] = useState<number>(3000);
+  const [maxPrice, setMaxPrice] = useState<number>(2000000);
   const [inStockOnly, setInStockOnly] = useState<boolean>(false);
-  const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc' | 'rating' | 'popular'>('featured');
+  const [sortBy, setSortBy] = useState<
+    'featured' | 'price-asc' | 'price-desc' | 'rating' | 'popular'
+  >('featured');
+  const [catalogPage, setCatalogPage] = useState<number>(1);
 
   const [heroLiked, setHeroLiked] = useState(false);
   const [heroSlideIdx, setHeroSlideIdx] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
-  const [showStyleModal, setShowStyleModal] = useState(false);
-  const [showTrackModal, setShowTrackModal] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
-  const [trackOrderId, setTrackOrderId] = useState('MS-1050');
-  const [styleTags, setStyleTags] = useState<string[]>([
-    'Minimalist Tech',
-    'Warm Fragrance',
-    'Navy & Orange',
-  ]);
+  const [activeTrackCode, setActiveTrackCode] = useState<string | null>(null);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [backendRecommended, setBackendRecommended] = useState<Product[]>([]);
+
+  // Flash Sale Countdown Timer
+  const [flashTick, setFlashTick] = useState('');
+
+  // Newsletter state
+  const [nlEmail, setNlEmail] = useState('');
+  const [nlSubmitting, setNlSubmitting] = useState(false);
+
+  // Quick Cookie Preferences & Customer Service Modal from Footer
+  const [showCookieModal, setShowCookieModal] = useState(false);
+  const [cookieAnalytics, setCookieAnalytics] = useState(true);
+  const [cookieMarketing, setCookieMarketing] = useState(true);
+  const [showSupportModal, setShowSupportModal] = useState(false);
+  const [supportName, setSupportName] = useState(currentUser?.fullName || '');
+  const [supportEmail, setSupportEmail] = useState(currentUser?.email || '');
+  const [supportSubject, setSupportSubject] = useState('');
+  const [supportMsg, setSupportMsg] = useState('');
 
   useEffect(() => {
     if (heroPaused) return;
@@ -209,16 +273,136 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     return () => window.clearInterval(timer);
   }, [heroPaused]);
 
-  const categories = useMemo(
-    () => ['All', ...Array.from(new Set(products.map((p) => p.category)))],
-    [products]
+  // Live Flash countdown timer
+  const flashCampaign = useMemo(
+    () => promotions.find((p) => p.isActive && p.type === 'flash_sale'),
+    [promotions]
   );
+
+  useEffect(() => {
+    const updateCountdown = () => {
+      const targetMs = flashCampaign?.endAt
+        ? new Date(flashCampaign.endAt).getTime()
+        : Date.now() + 8 * 3600 * 1000;
+      const diff = Math.max(0, targetMs - Date.now());
+      const hrs = Math.floor(diff / 3600000);
+      const mins = Math.floor((diff % 3600000) / 60000);
+      const secs = Math.floor((diff % 60000) / 1000);
+      setFlashTick(
+        `${String(hrs).padStart(2, '0')}h : ${String(mins).padStart(2, '0')}m : ${String(secs).padStart(2, '0')}s`
+      );
+    };
+    updateCountdown();
+    const id = window.setInterval(updateCountdown, 1000);
+    return () => window.clearInterval(id);
+  }, [flashCampaign]);
+
+  // Reset page when filters change
+  useEffect(() => {
+    setCatalogPage(1);
+  }, [searchQuery, selectedCategory, selectedSubcategory, selectedBrand, minRating, maxPrice, inStockOnly, sortBy]);
+
+  // Fetch personalized recommendations from backend
+  useEffect(() => {
+    const recentParam = recentlyViewedIds.slice(0, 6).join(',');
+    apiRequest<{ recommendations: Product[] }>(
+      `/api/recommendations${recentParam ? `?recent=${encodeURIComponent(recentParam)}` : ''}`
+    )
+      .then((res) => {
+        if (Array.isArray(res.recommendations) && res.recommendations.length > 0) {
+          setBackendRecommended(res.recommendations);
+        }
+      })
+      .catch(() => {});
+  }, [recentlyViewedIds, currentUser?.id, products.length]);
+
+  const activeCategories = useMemo(() => {
+    const base = propCategories.length > 0 ? propCategories : DEFAULT_CATEGORIES;
+    return base.filter((c) => c.isActive !== false).sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [propCategories]);
+
+  const categoryFilterList = useMemo(
+    () => [
+      'All',
+      ...Array.from(
+        new Set([
+          ...activeCategories.map((c) => c.name),
+          ...products.map((p) => p.category),
+        ])
+      ),
+    ],
+    [activeCategories, products]
+  );
+
+  const subcategoryList = useMemo(() => {
+    const relevant =
+      selectedCategory === 'All'
+        ? products
+        : products.filter((p) => p.category === selectedCategory);
+    const subs = Array.from(
+      new Set(relevant.map((p) => p.subcategory).filter((x): x is string => Boolean(x)))
+    );
+    return ['All', ...subs];
+  }, [products, selectedCategory]);
+
   const brands = useMemo(
     () => ['All', ...Array.from(new Set(products.map((p) => p.brand)))],
     [products]
   );
 
+  const maxCatalogCeiling = useMemo(() => {
+    const highest = Math.max(250000, ...products.map((p) => p.price));
+    return Math.ceil(highest / 50000) * 50000;
+  }, [products]);
+
+  const orderedHomepageSections = useMemo(() => {
+    const list =
+      propHomepageSections.length > 0 ? propHomepageSections : DEFAULT_HOMEPAGE_SECTIONS;
+    return [...list].filter((s) => s.isEnabled).sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [propHomepageSections]);
+
   const flashSaleProducts = useMemo(() => products.filter((p) => p.isFlashSale), [products]);
+  const trendingProducts = useMemo(
+    () =>
+      [...products]
+        .sort((a, b) => (b.viewsCount || b.salesCount || 0) - (a.viewsCount || a.salesCount || 0))
+        .slice(0, 4),
+    [products]
+  );
+  const bestSellingProducts = useMemo(
+    () => [...products].sort((a, b) => (b.salesCount || 0) - (a.salesCount || 0)).slice(0, 4),
+    [products]
+  );
+  const sponsoredProducts = useMemo(
+    () => products.filter((p) => p.isSponsored).slice(0, 4),
+    [products]
+  );
+  const customerFavourites = useMemo(
+    () => [...products].sort((a, b) => b.rating - a.rating).slice(0, 4),
+    [products]
+  );
+  const newArrivals = useMemo(
+    () =>
+      [...products]
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .slice(0, 4),
+    [products]
+  );
+  const buy2Get1Promos = useMemo(
+    () => promotions.filter((pr) => pr.isActive && (pr.type === 'buy2get1' || pr.type === 'bogo')),
+    [promotions]
+  );
+  const holidayPromos = useMemo(
+    () =>
+      promotions.filter(
+        (pr) => pr.isActive && (pr.type === 'holiday' || pr.type === 'limited_time')
+      ),
+    [promotions]
+  );
+  const couponPromos = useMemo(
+    () => promotions.filter((pr) => pr.isActive && Boolean(pr.code)),
+    [promotions]
+  );
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -228,44 +412,60 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         p.name.toLowerCase().includes(q) ||
         p.brand.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q) ||
+        (p.subcategory || '').toLowerCase().includes(q) ||
+        (p.sku || '').toLowerCase().includes(q) ||
+        (p.tags || []).some((t) => t.toLowerCase().includes(q)) ||
         p.sellerName.toLowerCase().includes(q) ||
         p.description.toLowerCase().includes(q);
-      const matchesCat = selectedCategory === 'All' || p.category === selectedCategory;
+      const matchesCat =
+        selectedCategory === 'All' ||
+        p.category.toLowerCase() === selectedCategory.toLowerCase();
+      const matchesSub =
+        selectedSubcategory === 'All' || p.subcategory === selectedSubcategory;
       const matchesBrand = selectedBrand === 'All' || p.brand === selectedBrand;
       const matchesRating = p.rating >= minRating;
       const matchesPrice = p.price <= maxPrice;
       const matchesStock = !inStockOnly || p.stock > 0;
-      return matchesSearch && matchesCat && matchesBrand && matchesRating && matchesPrice && matchesStock;
+      return (
+        matchesSearch &&
+        matchesCat &&
+        matchesSub &&
+        matchesBrand &&
+        matchesRating &&
+        matchesPrice &&
+        matchesStock
+      );
     });
 
     if (sortBy === 'price-asc') return [...list].sort((a, b) => a.price - b.price);
     if (sortBy === 'price-desc') return [...list].sort((a, b) => b.price - a.price);
     if (sortBy === 'rating') return [...list].sort((a, b) => b.rating - a.rating);
-    if (sortBy === 'popular') return [...list].sort((a, b) => (b.salesCount || 0) - (a.salesCount || 0));
+    if (sortBy === 'popular')
+      return [...list].sort((a, b) => (b.salesCount || 0) - (a.salesCount || 0));
     return list;
-  }, [products, searchQuery, selectedCategory, selectedBrand, minRating, maxPrice, inStockOnly, sortBy]);
+  }, [
+    products,
+    searchQuery,
+    selectedCategory,
+    selectedSubcategory,
+    selectedBrand,
+    minRating,
+    maxPrice,
+    inStockOnly,
+    sortBy,
+  ]);
 
-  // 3-products-per-box showcase groups
-  const showcaseClusters = useMemo(() => {
-    const trending = [...products]
-      .sort((a, b) => (b.salesCount || 0) - (a.salesCount || 0))
-      .slice(0, 3);
-    const bestRated = [...products].sort((a, b) => b.rating - a.rating).slice(0, 3);
-    const newArrivals = [...products]
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-      .slice(0, 3);
-    return [
-      { title: 'Trending & Best-Selling', badge: 'Hot in Kogi', items: trending },
-      { title: 'Top-Rated Flagship Picks', badge: '4.8★+ Rated', items: bestRated },
-      { title: 'Fresh Store Arrivals', badge: 'Just Added', items: newArrivals },
-    ];
-  }, [products]);
+  const totalCatalogPages = Math.max(1, Math.ceil(filteredProducts.length / ITEMS_PER_PAGE));
+  const paginatedCatalogProducts = useMemo(() => {
+    const start = (catalogPage - 1) * ITEMS_PER_PAGE;
+    return filteredProducts.slice(start, start + ITEMS_PER_PAGE);
+  }, [filteredProducts, catalogPage]);
 
   const recentlyViewedProducts = useMemo(() => {
     const list = recentlyViewedIds
       .map((id) => products.find((p) => p.id === id))
       .filter((p): p is Product => Boolean(p));
-    return list.slice(0, 3);
+    return list.slice(0, 4);
   }, [recentlyViewedIds, products]);
 
   const savedProducts = useMemo(
@@ -278,15 +478,32 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     [products, compareIds]
   );
 
-  const trackedOrder = useMemo(
-    () => orders.find((o) => o.id.toLowerCase() === trackOrderId.trim().toLowerCase()) || null,
-    [orders, trackOrderId]
+  const activeLiveBanner = useMemo(
+    () => flashAnnouncements.find((a) => a.isActive) || null,
+    [flashAnnouncements]
   );
 
+  const searchSuggestions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return { products: [] as Product[], categories: [] as CategoryItem[] };
+    const matchedCats = activeCategories
+      .filter((c) => c.name.toLowerCase().includes(q) || (c.description || '').toLowerCase().includes(q))
+      .slice(0, 3);
+    const matchedProds = products
+      .filter(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          p.brand.toLowerCase().includes(q) ||
+          p.category.toLowerCase().includes(q) ||
+          (p.sku || '').toLowerCase().includes(q) ||
+          (p.tags || []).some((t) => t.toLowerCase().includes(q))
+      )
+      .slice(0, 6);
+    return { products: matchedProds, categories: matchedCats };
+  }, [searchQuery, products, activeCategories]);
+
+  const unreadNotificationCount = notifications.filter((n) => !n.isRead).length;
   const loyaltyProgress = Math.min(100, Math.round((rewardsPoints / 3000) * 100));
-  const toggleStyleTag = (tag: string) => {
-    setStyleTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]));
-  };
 
   const unreadSellerMsgs = currentUser
     ? orderMessages.filter((m) => m.recipientId === currentUser.id && !m.read).length
@@ -296,15 +513,21 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   const isAffiliate = currentUser?.role === 'affiliate' || currentUser?.role === 'both';
   const isDispatcher =
     currentUser?.role === 'delivery_agent' || currentUser?.id === 'owner';
+  const isOwner = currentUser?.id === 'owner';
 
   const handleVoiceSearch = () => {
     const SpeechRec =
-      (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
-        .SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
+      (
+        window as unknown as {
+          SpeechRecognition?: new () => unknown;
+          webkitSpeechRecognition?: new () => unknown;
+        }
+      ).SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => unknown })
+        .webkitSpeechRecognition;
 
     if (!SpeechRec) {
-      onToast('Voice search is not supported in this browser — type or use Mega AI.');
+      onToast('Voice search is unavailable in this browser — type to search.');
       return;
     }
 
@@ -314,7 +537,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
         start: () => void;
       };
-      rec.lang = 'en-US';
+      rec.lang = 'en-NG';
       rec.onresult = (ev) => {
         const transcript = ev.results[0]?.[0]?.transcript || '';
         if (transcript) {
@@ -330,10 +553,39 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     }
   };
 
+  const handleNewsletterSubscribe = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nlEmail.trim()) return;
+    setNlSubmitting(true);
+    try {
+      await apiRequest('/api/newsletter/subscribe', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: nlEmail.trim(),
+          fullName: currentUser?.fullName || '',
+          source: 'storefront-footer',
+        }),
+      });
+      setNlEmail('');
+      onToast('Subscribed to Mega Store VIP deals & flash alerts!');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to subscribe right now.');
+    } finally {
+      setNlSubmitting(false);
+    }
+  };
+
+  const handleTrackShortcut = (trackingCode?: string) => {
+    if (trackingCode) {
+      setActiveTrackCode(trackingCode);
+    }
+    onSetActiveTab('track-order');
+  };
+
   const dashboardButtonLabel = !currentUser
     ? 'Sign In'
     : currentUser.role === 'seller'
-      ? 'Vendor Dashboard'
+      ? 'Vendor Hub'
       : currentUser.role === 'affiliate'
         ? 'Affiliate Hub'
         : currentUser.role === 'both'
@@ -403,7 +655,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           <div className="absolute left-2 top-2 flex items-center gap-1">
             {product.isSponsored && (
               <span className="rounded-md bg-[#ff6b00] px-2 py-0.5 text-[10px] font-bold text-white shadow">
-                AD
+                SPONSORED
               </span>
             )}
             {discountPct > 0 && (
@@ -445,11 +697,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           <div className="space-y-2.5 pt-1 border-t border-white/10">
             <div className="flex items-baseline justify-between gap-2 tabular-nums">
               <span className="font-display text-lg font-extrabold text-[#ff9d52]">
-                ${product.price.toFixed(2)}
+                {formatNairaCompact(product.price)}
               </span>
               {product.originalPrice && (
                 <span className="text-xs text-slate-400 line-through">
-                  ${product.originalPrice.toFixed(2)}
+                  {formatNairaCompact(product.originalPrice)}
                 </span>
               )}
             </div>
@@ -468,15 +720,621 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
     );
   };
 
+  const renderSectionBlock = (sec: HomepageSectionConfig) => {
+    switch (sec.sectionKey) {
+      case 'flash_sales':
+        if (flashSaleProducts.length === 0) return null;
+        return (
+          <section
+            key={sec.sectionKey}
+            className="rounded-2xl border border-[#ff6b00]/40 bg-[#0a1d4e] overflow-hidden"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-[#ff6b00] to-[#e05a00] px-5 py-3 text-white">
+              <div className="flex items-center gap-2.5">
+                <Flame className="h-5 w-5 fill-current" />
+                <div>
+                  <h2 className="font-display text-base sm:text-lg font-extrabold leading-tight">
+                    {sec.title || 'Flash Sales'}
+                  </h2>
+                  <p className="text-[11px] text-white/90">{sec.subtitle}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-1.5 rounded-xl bg-[#061233] px-3 py-1.5 text-xs font-mono-num font-bold text-[#ff9d52]">
+                  <Clock className="h-3.5 w-3.5" />
+                  <span>Ends in {flashTick}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSetActiveTab('promos')}
+                  className="rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white hover:bg-white hover:text-[#061233] transition"
+                >
+                  See All Deals
+                </button>
+              </div>
+            </div>
+            <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {flashSaleProducts.slice(0, 4).map((p) => renderCompactCard(p))}
+            </div>
+          </section>
+        );
+
+      case 'featured_categories':
+        return (
+          <section
+            key={sec.sectionKey}
+            className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-base sm:text-lg font-bold text-white">
+                  {sec.title || 'Featured Categories'}
+                </h2>
+                <p className="text-xs text-slate-300">{sec.subtitle}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCategory('All');
+                  onSetActiveTab('categories');
+                }}
+                className="text-xs font-bold text-[#ff9d52]"
+              >
+                All Departments →
+              </button>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+              {activeCategories.slice(0, 12).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory(cat.name);
+                    setSelectedSubcategory('All');
+                    onSetActiveTab('categories');
+                  }}
+                  className="group rounded-xl border border-white/15 bg-[#061233] p-3 text-left hover:border-[#ff6b00] transition space-y-1.5"
+                >
+                  {cat.imageUrl ? (
+                    <img
+                      src={cat.imageUrl}
+                      alt={cat.name}
+                      className="h-12 w-full rounded-lg object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#ff6b00]/20 text-[#ff9d52]">
+                      <LayoutGrid className="h-4 w-4" />
+                    </div>
+                  )}
+                  <div className="text-xs font-bold text-white group-hover:text-[#ff9d52] truncate">
+                    {cat.name}
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {cat.description || 'Shop deals'}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        );
+
+      case 'buy2_get1':
+        return (
+          <section
+            key={sec.sectionKey}
+            className="rounded-2xl border border-[#ff6b00]/35 bg-gradient-to-r from-[#0e2666] via-[#0a1d4e] to-[#061233] p-5 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="inline-flex items-center gap-1.5 rounded bg-[#ff6b00] px-2.5 py-0.5 text-[10px] font-bold text-white mb-1">
+                  <Gift className="h-3 w-3" />
+                  <span>{sec.badgeText || 'BUY 2 GET 1'}</span>
+                </div>
+                <h2 className="font-display text-lg font-bold text-white">{sec.title}</h2>
+                <p className="text-xs text-slate-300">{sec.subtitle}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSetActiveTab('promos')}
+                className="rounded-xl border border-[#ff6b00] bg-[#ff6b00]/15 px-3.5 py-2 text-xs font-bold text-[#ff9d52]"
+              >
+                Explore All Offers
+              </button>
+            </div>
+            {buy2Get1Promos.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {buy2Get1Promos.map((pr) => (
+                  <div
+                    key={pr.id}
+                    className="rounded-xl border border-white/15 bg-[#061233] p-4 flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <div className="text-sm font-bold text-white">{pr.title}</div>
+                      <div className="text-xs text-slate-300 mt-0.5">{pr.subtitle}</div>
+                    </div>
+                    {pr.code ? (
+                      <button
+                        type="button"
+                        onClick={() => onApplyPromo(pr.code!)}
+                        className="rounded-lg bg-[#ff6b00] px-3 py-1.5 text-xs font-bold text-white shrink-0"
+                      >
+                        {activePromoCode === pr.code ? 'Applied' : `Use ${pr.code}`}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onSetActiveTab('categories')}
+                        className="rounded-lg bg-[#ff6b00] px-3 py-1.5 text-xs font-bold text-white shrink-0"
+                      >
+                        Shop Pack
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {products.slice(0, 4).map((p) => renderCompactCard(p))}
+            </div>
+          </section>
+        );
+
+      case 'trending_products':
+        return (
+          <section
+            key={sec.sectionKey}
+            className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-base sm:text-lg font-bold text-white">
+                  {sec.title}
+                </h2>
+                <p className="text-xs text-slate-300">{sec.subtitle}</p>
+              </div>
+              <span className="rounded-md bg-[#ff6b00]/20 px-2.5 py-1 text-xs font-bold text-[#ff9d52]">
+                Hot in Kogi
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {trendingProducts.map((p) => renderCompactCard(p))}
+            </div>
+          </section>
+        );
+
+      case 'best_selling':
+        return (
+          <section
+            key={sec.sectionKey}
+            className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-base sm:text-lg font-bold text-white">
+                  {sec.title}
+                </h2>
+                <p className="text-xs text-slate-300">{sec.subtitle}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSortBy('popular');
+                  onSetActiveTab('categories');
+                }}
+                className="text-xs font-bold text-[#ff9d52]"
+              >
+                View All →
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {bestSellingProducts.map((p) => renderCompactCard(p))}
+            </div>
+          </section>
+        );
+
+      case 'sponsored_products':
+        if (sponsoredProducts.length === 0) return null;
+        return (
+          <section
+            key={sec.sectionKey}
+            className="rounded-2xl border border-[#ff6b00]/30 bg-[#0a1d4e] p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-base sm:text-lg font-bold text-white">
+                  {sec.title}
+                </h2>
+                <p className="text-xs text-slate-300">{sec.subtitle}</p>
+              </div>
+              <span className="rounded-md bg-[#ff6b00] px-2.5 py-0.5 text-[10px] font-bold text-white">
+                {sec.badgeText || 'SPONSORED'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {sponsoredProducts.map((p) => renderCompactCard(p))}
+            </div>
+          </section>
+        );
+
+      case 'customer_favourites':
+        return (
+          <section
+            key={sec.sectionKey}
+            className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-base sm:text-lg font-bold text-white">
+                  {sec.title}
+                </h2>
+                <p className="text-xs text-slate-300">{sec.subtitle}</p>
+              </div>
+              <span className="rounded-md bg-emerald-500/20 px-2.5 py-1 text-xs font-bold text-emerald-300">
+                4.8★+ Rated
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {customerFavourites.map((p) => renderCompactCard(p))}
+            </div>
+          </section>
+        );
+
+      case 'new_arrivals':
+        return (
+          <section
+            key={sec.sectionKey}
+            className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-base sm:text-lg font-bold text-white">
+                  {sec.title}
+                </h2>
+                <p className="text-xs text-slate-300">{sec.subtitle}</p>
+              </div>
+              <span className="rounded-md bg-[#ff6b00]/20 px-2.5 py-1 text-xs font-bold text-[#ff9d52]">
+                Just Added
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {newArrivals.map((p) => renderCompactCard(p))}
+            </div>
+          </section>
+        );
+
+      case 'official_brands':
+        return (
+          <section
+            key={sec.sectionKey}
+            className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-base sm:text-lg font-bold text-white">
+                  {sec.title}
+                </h2>
+                <p className="text-xs text-slate-300">{sec.subtitle}</p>
+              </div>
+              <span className="text-xs text-slate-300 hidden sm:inline">
+                Visit Verified Stores
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {sellers.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => onOpenSellerStorefront(s.id)}
+                  className="flex items-center justify-between rounded-xl border border-white/15 bg-[#061233] p-3.5 text-left hover:border-[#ff6b00] transition"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-white truncate">
+                      <Store className="h-3.5 w-3.5 text-[#ff6b00] shrink-0" />
+                      <span className="truncate">{s.name}</span>
+                      {s.verified && (
+                        <BadgeCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                      {s.followersCount} followers · {s.plan.toUpperCase()} store
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-[#ff9d52] shrink-0" />
+                </button>
+              ))}
+            </div>
+          </section>
+        );
+
+      case 'holiday_sales':
+        return (
+          <section
+            key={sec.sectionKey}
+            className="rounded-2xl border border-white/15 bg-gradient-to-r from-[#0a1d4e] via-[#132b6b] to-[#061233] p-5 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-lg font-bold text-white">{sec.title}</h2>
+                <p className="text-xs text-slate-300">{sec.subtitle}</p>
+              </div>
+              {holidayPromos[0]?.code && (
+                <button
+                  type="button"
+                  onClick={() => onApplyPromo(holidayPromos[0].code!)}
+                  className="rounded-xl bg-[#ff6b00] px-4 py-2 text-xs font-bold text-white"
+                >
+                  Claim Holiday Code: {holidayPromos[0].code}
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {products
+                .filter((p) => p.originalPrice && p.originalPrice > p.price)
+                .slice(0, 4)
+                .map((p) => renderCompactCard(p))}
+            </div>
+          </section>
+        );
+
+      case 'recommended':
+        return (
+          <section
+            key={sec.sectionKey}
+            className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-base sm:text-lg font-bold text-white">
+                  {sec.title}
+                </h2>
+                <p className="text-xs text-slate-300">{sec.subtitle}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSetActiveTab('categories')}
+                className="text-xs font-bold text-[#ff9d52]"
+              >
+                Explore All →
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {(backendRecommended.length > 0 ? backendRecommended : products)
+                .slice(0, 4)
+                .map((p) => renderCompactCard(p))}
+            </div>
+          </section>
+        );
+
+      case 'recently_viewed':
+        if (recentlyViewedProducts.length === 0) return null;
+        return (
+          <section
+            key={sec.sectionKey}
+            className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-display text-base sm:text-lg font-bold text-white">
+                  {sec.title}
+                </h2>
+                <p className="text-xs text-slate-300">{sec.subtitle}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSetActiveTab('categories')}
+                className="text-xs font-bold text-[#ff9d52]"
+              >
+                Browse More →
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {recentlyViewedProducts.map((p) => renderCompactCard(p))}
+            </div>
+          </section>
+        );
+
+      case 'special_offers':
+        return (
+          <section key={sec.sectionKey} className="space-y-4">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-stretch">
+              <div className="lg:col-span-6 flex flex-col justify-between rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <h3 className="font-display text-lg font-bold text-white">
+                      Smart Bundle For You
+                    </h3>
+                    <p className="text-xs text-slate-300">3 essentials packed together</p>
+                  </div>
+                  <span className="rounded-full bg-[#ff6b00]/20 border border-[#ff6b00]/40 px-3 py-1 text-xs font-semibold text-[#ff9d52]">
+                    Save 20%
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 items-center gap-2 sm:gap-3">
+                  {BUNDLE_ITEMS.map((item, index) => (
+                    <div
+                      key={item.id}
+                      className="relative flex flex-col items-center rounded-xl border border-white/10 bg-[#061233] p-2.5"
+                    >
+                      <ProductArtwork
+                        artworkType={item.artworkType}
+                        alt={item.label}
+                        className="h-20 w-full rounded-lg"
+                      />
+                      <span className="mt-1.5 text-[11px] text-slate-200 text-center truncate w-full">
+                        {item.label}
+                      </span>
+                      {index < BUNDLE_ITEMS.length - 1 && (
+                        <span className="hidden sm:flex absolute -right-2.5 top-1/2 -translate-y-1/2 z-10 h-5 w-5 items-center justify-center rounded-full bg-[#ff6b00] text-[11px] font-bold text-white">
+                          +
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+                  <div className="flex items-baseline gap-2.5 tabular-nums">
+                    <span className="font-display text-xl font-bold text-white">
+                      {formatNaira(38000)}
+                    </span>
+                    <span className="text-xs text-slate-400 line-through">
+                      {formatNaira(47500)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onAddBundleToCart}
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#ff6b00] px-4 py-2 text-xs sm:text-sm font-bold text-white"
+                  >
+                    <span>Add Bundle to Cart</span>
+                    <ShoppingBag className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="flex flex-col justify-between rounded-2xl border border-[#ff6b00]/30 bg-gradient-to-br from-[#0e2666] to-[#061233] p-5 space-y-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#ff6b00]/25 text-[#ff6b00]">
+                      <Tag className="h-3.5 w-3.5" />
+                    </div>
+                    <span className="text-sm font-medium text-white">Exclusive Coupon</span>
+                  </div>
+                  <div className="text-center space-y-1">
+                    <div className="font-display text-2xl font-bold text-[#ff9d52]">
+                      Extra 15% Off
+                    </div>
+                    <div className="text-xs text-slate-200">
+                      On orders above {formatNaira(50000, 0)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onApplyPromo('ALEX15')}
+                    className={`w-full rounded-xl border py-2 text-xs font-bold tracking-wide ${
+                      activePromoCode === 'ALEX15'
+                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                        : 'border-white/20 bg-[#ff6b00] text-white'
+                    }`}
+                  >
+                    {activePromoCode === 'ALEX15'
+                      ? 'Applied: ALEX15 (15% Off)'
+                      : 'Use Code: ALEX15'}
+                  </button>
+                </div>
+
+                <div className="flex flex-col justify-between rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <Gift className="h-4 w-4 text-[#ff6b00]" />
+                    <span className="text-sm font-semibold text-white">VIP Loyalty Treat</span>
+                  </div>
+                  <div className="text-xs text-slate-300">
+                    Earn 10 pts per {formatNaira(1000, 0)} spent · Claim +250 bonus points.
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-medium text-slate-200 tabular-nums">
+                      {rewardsPoints.toLocaleString()} / 3,000 pts
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-[#040c24]">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#ff6b00] to-amber-400"
+                        style={{ width: `${loyaltyProgress}%` }}
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={birthdayClaimed}
+                    onClick={onClaimBirthday}
+                    className={`rounded-xl border px-4 py-2 text-xs font-bold ${
+                      birthdayClaimed
+                        ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-300 cursor-default'
+                        : 'border-[#ff6b00] bg-[#ff6b00] text-white'
+                    }`}
+                  >
+                    {birthdayClaimed ? 'Claimed (+250 pts)' : 'Claim +250 Bonus Pts'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {couponPromos.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {couponPromos.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => onApplyPromo(c.code!)}
+                    className="inline-flex items-center gap-2 rounded-xl border border-[#ff6b00]/40 bg-[#0a1d4e] px-3.5 py-2 text-xs font-semibold text-white hover:border-[#ff6b00]"
+                  >
+                    <Tag className="h-3.5 w-3.5 text-[#ff6b00]" />
+                    <span>{c.title}:</span>
+                    <strong className="text-[#ff9d52]">{c.code}</strong>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        );
+
+      case 'customer_reviews':
+        return (
+          <section
+            key={sec.sectionKey}
+            className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-4"
+          >
+            <div>
+              <h2 className="font-display text-base sm:text-lg font-bold text-white">
+                {sec.title}
+              </h2>
+              <p className="text-xs text-slate-300">{sec.subtitle}</p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {products.slice(0, 3).map((p) => (
+                <div
+                  key={p.id}
+                  className="rounded-xl border border-white/10 bg-[#061233] p-4 space-y-2"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-white truncate">{p.name}</span>
+                    <span className="inline-flex items-center gap-1 text-amber-400 font-bold shrink-0">
+                      <Star className="h-3.5 w-3.5 fill-current" />
+                      {p.rating.toFixed(1)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    &ldquo;Delivered fast across Kogi State with verified packaging and genuine
+                    Naira pricing. Highly recommended.&rdquo;
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onSelectProduct(p)}
+                    className="text-[11px] font-bold text-[#ff9d52]"
+                  >
+                    Read {p.reviewCount} Buyer Reviews →
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+
+      default:
+        return null;
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-[#061233] text-slate-100 pb-20 md:pb-12">
-      {/* Slim Kogi State Delivery Strip */}
+    <div className="min-h-screen bg-[#061233] text-slate-100 pb-20 md:pb-8">
+      {/* Slim Promotional Announcement Bar */}
       <div className="border-b border-white/10 bg-[#040c24] px-4 py-1.5 text-[11px] text-slate-200">
         <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Truck className="h-3.5 w-3.5 text-[#ff6b00]" />
             <span>
-              <strong>{settings.heroAnnouncement}</strong> · Kogi Pay-on-Delivery &amp; Paystack
+              <strong>{settings.heroAnnouncement}</strong> · NGN (₦) Checkout · Pay on Delivery
+              (Kogi), Paystack &amp; Verified Bank Transfer
             </span>
           </div>
           <div className="flex items-center gap-3">
@@ -492,16 +1350,47 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             )}
             <button
               type="button"
-              onClick={() => setShowTrackModal(true)}
+              onClick={() => handleTrackShortcut()}
               className="rounded px-2 py-0.5 font-semibold text-[#ff9d52]"
             >
-              Track Kogi Order
+              Track Order
             </button>
           </div>
         </div>
       </div>
 
-      {/* Top Navigation Bar */}
+      {/* Live Promotional Banner (if admin published an active announcement) */}
+      {activeLiveBanner && !bannerDismissed && (
+        <div className="bg-gradient-to-r from-[#ff6b00] to-[#e05a00] px-4 py-2 text-xs text-white">
+          <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Flame className="h-4 w-4 shrink-0" />
+              <span className="truncate font-semibold">
+                {activeLiveBanner.headline} — {activeLiveBanner.content}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onSetActiveTab('promos')}
+                className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-[#061233]"
+              >
+                {activeLiveBanner.ctaLabel || 'Shop Offer'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setBannerDismissed(true)}
+                aria-label="Dismiss banner"
+                className="p-0.5 text-white/90"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Responsive Header */}
       <header className="sticky top-0 z-30 border-b border-white/15 bg-[#061233]/98 backdrop-blur-md shadow-lg">
         <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-3 sm:gap-5 px-4 py-3 sm:px-6">
           <button
@@ -511,6 +1400,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               onSetActiveTab('for-you');
               setSearchQuery('');
               setSelectedCategory('All');
+              setSelectedSubcategory('All');
             }}
             className="flex items-center rounded-xl bg-white px-3 py-1.5 shadow-md shrink-0 transition hover:scale-[1.02]"
           >
@@ -521,13 +1411,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             />
           </button>
 
-          {/* High-Contrast Desktop Product Search Bar */}
+          {/* Desktop Advanced Search Bar w/ Live Suggestions */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              setSearchFocused(false);
               onSetActiveTab('categories');
             }}
-            className="hidden md:flex flex-1 max-w-2xl items-center gap-2"
+            className="hidden md:flex flex-1 max-w-2xl items-center gap-2 relative"
           >
             <div className="relative flex-1 flex items-center rounded-full bg-white border-2 border-white focus-within:border-[#ff6b00] shadow-md overflow-hidden">
               <Search className="pointer-events-none ml-3.5 h-4 w-4 text-[#061233] shrink-0" />
@@ -535,13 +1426,15 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 type="search"
                 aria-label="Search Mega Store products"
                 value={searchQuery}
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => {
+                  window.setTimeout(() => setSearchFocused(false), 180);
+                }}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
-                  if (e.target.value.trim() && activeTab === 'for-you') {
-                    onSetActiveTab('categories');
-                  }
+                  setSearchFocused(true);
                 }}
-                placeholder="Search products, brands, sellers, deals..."
+                placeholder="Search products, brands, SKUs, categories..."
                 className="w-full bg-transparent py-2 px-2.5 text-sm font-medium text-[#061233] placeholder:text-slate-500 focus:outline-none"
               />
               {searchQuery && (
@@ -573,22 +1466,142 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onSetActiveTab('mega-ai')}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#ff6b00]/60 bg-[#ff6b00]/20 px-3.5 py-2 text-xs font-bold text-[#ff9d52] whitespace-nowrap shrink-0"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Mega AI</span>
-            </button>
+            {searchFocused &&
+              searchQuery.trim().length > 0 &&
+              (searchSuggestions.products.length > 0 || searchSuggestions.categories.length > 0) && (
+                <div className="absolute left-0 right-0 top-full mt-2 rounded-2xl border border-white/15 bg-[#0a1d4e] p-3 shadow-2xl z-50 space-y-2">
+                  {searchSuggestions.categories.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pb-2 border-b border-white/10">
+                      {searchSuggestions.categories.map((cat) => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setSelectedCategory(cat.name);
+                            setSelectedSubcategory('All');
+                            setSearchQuery('');
+                            setSearchFocused(false);
+                            onSetActiveTab('categories');
+                          }}
+                          className="rounded-lg bg-[#061233] px-2.5 py-1 text-[11px] font-semibold text-[#ff9d52] border border-white/10 hover:border-[#ff6b00]"
+                        >
+                          Dept: {cat.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="space-y-1 max-h-72 overflow-y-auto">
+                    {searchSuggestions.products.map((prod) => (
+                      <button
+                        key={prod.id}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setSearchFocused(false);
+                          onSelectProduct(prod);
+                        }}
+                        className="flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left hover:bg-[#061233] transition"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="h-9 w-9 rounded-lg overflow-hidden bg-[#040c24] shrink-0">
+                            <ProductArtwork
+                              artworkType={prod.artworkType}
+                              imageUrl={prod.imageUrl}
+                              alt={prod.name}
+                              className="h-full w-full"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white truncate">{prod.name}</div>
+                            <div className="text-[11px] text-slate-400 truncate">
+                              {prod.brand} · {prod.category}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="font-mono-num text-xs font-bold text-[#ff9d52] shrink-0">
+                          {formatNaira(prod.price)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
           </form>
 
           {/* Right Actions */}
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            {/* Notification Bell Dropdown */}
+            {currentUser && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setNotifOpen((o) => !o)}
+                  aria-label="Notifications"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-[#0a1d4e] text-white"
+                >
+                  <Bell className="h-4 w-4" />
+                  {unreadNotificationCount > 0 && (
+                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#ff6b00] px-1 text-[10px] font-semibold text-white tabular-nums">
+                      {unreadNotificationCount}
+                    </span>
+                  )}
+                </button>
+                {notifOpen && (
+                  <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-white/15 bg-[#0a1d4e] p-3 shadow-2xl z-40 space-y-2">
+                    <div className="flex items-center justify-between border-b border-white/10 pb-2 text-xs">
+                      <span className="font-bold text-white">Notifications</span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await apiRequest('/api/notifications/read', {
+                            method: 'PATCH',
+                            body: JSON.stringify({}),
+                          }).catch(() => {});
+                          await onRefreshBootstrap();
+                          setNotifOpen(false);
+                        }}
+                        className="text-[11px] font-semibold text-[#ff9d52]"
+                      >
+                        Mark all read
+                      </button>
+                    </div>
+                    {notifications.length === 0 ? (
+                      <p className="text-xs text-slate-300 py-3 text-center">No notifications yet.</p>
+                    ) : (
+                      <div className="max-h-60 overflow-y-auto space-y-1.5">
+                        {notifications.slice(0, 6).map((n) => (
+                          <div
+                            key={n.id}
+                            className={`rounded-lg p-2 text-xs ${
+                              n.isRead ? 'bg-[#061233] text-slate-300' : 'bg-[#ff6b00]/15 text-white'
+                            }`}
+                          >
+                            <div className="font-bold">{n.title}</div>
+                            <div className="text-[11px]">{n.message}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotifOpen(false);
+                        onSetActiveTab('account-settings');
+                      }}
+                      className="w-full rounded-lg bg-[#061233] py-1.5 text-center text-[11px] font-bold text-[#ff9d52]"
+                    >
+                      Open Notification Centre
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() => onSetActiveTab('saved')}
-              aria-label="Saved items"
+              aria-label="Saved wishlist items"
               className="relative flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-[#0a1d4e] text-white"
             >
               <Heart className="h-4 w-4" />
@@ -612,6 +1625,17 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 </span>
               )}
             </button>
+
+            {isOwner && onOpenAdminPanel && (
+              <button
+                type="button"
+                onClick={onOpenAdminPanel}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-3 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500 hover:text-[#061233] transition"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>Admin Panel</span>
+              </button>
+            )}
 
             {currentUser ? (
               <div className="flex items-center gap-2">
@@ -648,7 +1672,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   aria-label="Account Profile"
                   className="flex items-center gap-2 rounded-full border border-white/25 bg-[#0a1d4e] p-0.5 sm:pr-2.5 text-xs font-semibold text-white hover:border-[#ff6b00] transition"
                 >
-                  <UserAvatar avatarUrl={currentUser.avatarUrl} name={currentUser.fullName} size="sm" />
+                  <UserAvatar
+                    avatarUrl={currentUser.avatarUrl}
+                    name={currentUser.fullName}
+                    size="sm"
+                  />
                   <span className="hidden lg:inline max-w-[90px] truncate">
                     {currentUser.fullName.split(' ')[0]}
                   </span>
@@ -721,7 +1749,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
       </header>
 
       <main className="mx-auto max-w-[1280px] px-4 pt-6 sm:px-6 space-y-6">
-        {/* Greeting + My Rewards Row */}
+        {/* Greeting + Rewards Row */}
         <section className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-center">
           <div className="lg:col-span-8 flex flex-col sm:flex-row sm:items-center gap-4">
             <button
@@ -743,21 +1771,16 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   ? `Welcome back, ${currentUser.fullName.split(' ')[0]}!`
                   : 'Welcome to Mega Store!'}
               </h1>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowStyleModal(true)}
-                  className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#0a1d4e] px-3 py-1 text-xs font-medium text-white"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-[#ff6b00]" />
-                  <span>Style Profile</span>
-                  <span className="text-emerald-400 font-semibold tabular-nums">97% Match</span>
-                </button>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#0a1d4e] px-3 py-1 font-medium text-white">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Trusted Nigeria Marketplace · NGN (₦)</span>
+                </span>
                 {currentUser && !currentUser.emailVerified && (
                   <button
                     type="button"
                     onClick={() => onSetActiveTab('account-settings')}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-200"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-1 font-semibold text-amber-200"
                   >
                     Verify Email
                   </button>
@@ -789,9 +1812,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         {/* Sub-Navigation Tabs */}
         <nav className="flex items-center gap-1.5 sm:gap-3 overflow-x-auto border-b border-white/10 pb-0.5">
           {[
-            { id: 'for-you', label: 'For You', icon: User },
+            { id: 'for-you', label: 'Home', icon: User },
             { id: 'categories', label: 'All Products', icon: LayoutGrid },
-            { id: 'mega-ai', label: 'Mega AI & Visual', icon: Sparkles },
+            { id: 'promos', label: 'Deals & Promos', icon: Flame },
+            { id: 'track-order', label: 'Track Order', icon: Truck },
             { id: 'mega-together', label: 'Group Buy', icon: Users },
             { id: 'mega-auction', label: 'Auctions', icon: Gavel },
             { id: 'mega-live', label: 'Mega Live', icon: Radio },
@@ -802,7 +1826,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               ? [{ id: 'seller-hub', label: 'Seller & Affiliate', icon: Store }]
               : []),
             ...(isDispatcher
-              ? [{ id: 'delivery-portal', label: 'Kogi Dispatch', icon: Truck }]
+              ? [{ id: 'delivery-portal', label: 'Kogi Dispatch', icon: MapPin }]
               : []),
             ...(currentUser
               ? [{ id: 'account-settings', label: 'Account', icon: Settings }]
@@ -829,28 +1853,20 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           })}
         </nav>
 
-        {/* FLASH SALES SLOW RIGHT-TO-LEFT MOVING MARQUEE SECTION */}
+        {/* FLASH SALES SLOW MOVING MARQUEE SECTION */}
         {activeTab === 'for-you' && flashSaleProducts.length > 0 && (
           <section className="space-y-0">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-2xl border border-[#ff6b00]/35 bg-gradient-to-r from-[#0a1d4e] via-[#132b6b] to-[#0a1d4e] px-4 py-2">
               <div className="flex items-center gap-2.5">
                 <Flame className="h-4 w-4 text-[#ff6b00]" />
                 <span className="font-display text-sm sm:text-base font-bold text-white">
-                  Mega Rush · Flash Sales Live
+                  Mega Rush · Live Flash Sales
                 </span>
                 <span className="text-xs text-slate-300 hidden sm:inline">
-                  · Real photography deals · Pay on Delivery across Kogi State
+                  · Kogi Pay-on-Delivery &amp; Verified Bank Transfer
                 </span>
               </div>
-              {isSeller && (
-                <button
-                  type="button"
-                  onClick={() => onSetActiveTab('seller-hub')}
-                  className="rounded-lg bg-[#ff6b00] px-3 py-1 text-xs font-bold text-white"
-                >
-                  + Post Flash Sale
-                </button>
-              )}
+              <span className="font-mono-num text-xs font-bold text-[#ff9d52]">{flashTick}</span>
             </div>
 
             <div className="flash-marquee-wrapper relative overflow-hidden rounded-b-2xl border border-t-0 border-white/15 bg-[#040c24] py-3">
@@ -863,7 +1879,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   return (
                     <div
                       key={`${item.id}-${idx}`}
-                      className="flex w-[225px] shrink-0 items-center gap-2.5 rounded-xl border border-white/15 bg-[#0a1d4e] p-2 transition hover:border-[#ff6b00]"
+                      className="flex w-[240px] shrink-0 items-center gap-2.5 rounded-xl border border-white/15 bg-[#0a1d4e] p-2 transition hover:border-[#ff6b00]"
                     >
                       <button
                         type="button"
@@ -894,7 +1910,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                         </button>
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-mono-num text-xs font-bold text-white">
-                            ${item.price.toFixed(0)}
+                            {formatNairaCompact(item.price)}
                           </span>
                           <button
                             type="button"
@@ -913,331 +1929,188 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           </section>
         )}
 
-        {/* TAB: FOR YOU */}
+        {/* TAB: FOR YOU (PHASE 1 MARKETPLACE HOMEPAGE) */}
         {activeTab === 'for-you' && (
-          <div className="space-y-7">
-            {/* 5-IMAGE MOVING EXPLORE HERO CAROUSEL */}
-            <section
-              onMouseEnter={() => setHeroPaused(true)}
-              onMouseLeave={() => setHeroPaused(false)}
-              className="relative overflow-hidden rounded-2xl border border-white/15 bg-[#0a1d4e] shadow-2xl"
-            >
-              <div className="relative h-[300px] sm:h-[360px] lg:h-[400px] w-full">
-                {HERO_SLIDES.map((slide, idx) => (
-                  <div
-                    key={slide.id}
-                    className={`absolute inset-0 transition-opacity duration-700 ${
-                      idx === heroSlideIdx ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'
-                    }`}
-                  >
-                    <img
-                      src={slide.imageUrl}
-                      alt={slide.alt}
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover object-center"
-                    />
-
-                    {slide.showTextOverlay && (
-                      <>
-                        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#061233]/92 via-[#0a1d4e]/55 to-transparent" />
-                        <div className="relative z-10 flex h-full max-w-xl flex-col justify-center p-6 sm:p-10 space-y-4">
-                          <h2
-                            className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.1]"
-                            style={{ textWrap: 'balance' }}
-                          >
-                            {slide.title} <br />
-                            <span className="text-[#ff6b00]">{slide.highlight}</span>
-                          </h2>
-                          <p className="text-sm sm:text-base text-slate-200 max-w-sm">
-                            {slide.subtitle}
-                          </p>
-                          <div className="pt-1 flex flex-wrap gap-2.5">
-                            <button
-                              type="button"
-                              onClick={() => onSetActiveTab('categories')}
-                              className="inline-flex items-center gap-2 rounded-xl bg-[#ff6b00] px-5 py-2.5 text-sm font-bold text-white shadow-[0_8px_24px_rgba(255,107,0,0.35)]"
-                            >
-                              <span>{slide.ctaLabel}</span>
-                              <ArrowRight className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onSetActiveTab('mega-ai')}
-                              className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-[#061233]/80 px-4 py-2.5 text-sm font-bold text-white"
-                            >
-                              <Sparkles className="h-4 w-4 text-[#ff6b00]" />
-                              <span>Ask Mega AI</span>
-                            </button>
-                          </div>
-                        </div>
-                      </>
-                    )}
+          <div className="space-y-6">
+            {/* Automatic Promotional Hero Slider + Department Quick Sidebar */}
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+              <div className="hidden lg:flex lg:col-span-3 flex-col justify-between rounded-2xl border border-white/15 bg-[#0a1d4e] p-3.5">
+                <div className="space-y-1">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#ff9d52] px-2 pb-1">
+                    Shop Departments
                   </div>
-                ))}
-
-                <button
-                  type="button"
-                  onClick={() => setHeroLiked((prev) => !prev)}
-                  aria-label="Favorite featured collection"
-                  className={`absolute right-4 top-4 z-20 flex h-10 w-10 items-center justify-center rounded-full border backdrop-blur-md ${
-                    heroLiked
-                      ? 'border-[#ff6b00] bg-[#ff6b00] text-white'
-                      : 'border-white/25 bg-[#061233]/65 text-white'
-                  }`}
-                >
-                  <Heart className={`h-4 w-4 ${heroLiked ? 'fill-current' : ''}`} />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setHeroSlideIdx((prev) => (prev - 1 + HERO_SLIDES.length) % HERO_SLIDES.length)
-                  }
-                  aria-label="Previous hero slide"
-                  className="absolute left-3 top-1/2 z-20 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-[#061233]/75 text-white backdrop-blur-md"
-                >
-                  <ChevronLeft className="h-5 w-5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHeroSlideIdx((prev) => (prev + 1) % HERO_SLIDES.length)}
-                  aria-label="Next hero slide"
-                  className="absolute right-3 top-1/2 z-20 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-[#061233]/75 text-white backdrop-blur-md"
-                >
-                  <ChevronRight className="h-5 w-5" />
-                </button>
-
-                <div className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 flex items-center gap-2 rounded-full bg-[#061233]/75 px-3 py-1.5 backdrop-blur-md">
-                  {HERO_SLIDES.map((s, idx) => (
+                  {activeCategories.slice(0, 8).map((cat) => (
                     <button
-                      key={s.id}
+                      key={cat.id}
                       type="button"
-                      onClick={() => setHeroSlideIdx(idx)}
-                      aria-label={`Go to slide ${idx + 1}: ${currentSlide.id}`}
-                      className={`h-2 rounded-full transition-all ${
-                        idx === heroSlideIdx ? 'w-7 bg-[#ff6b00]' : 'w-2 bg-white/40'
-                      }`}
-                    />
-                  ))}
-                </div>
-              </div>
-            </section>
-
-            {/* SPACIOUS 3-PRODUCTS-PER-BOX SHOWCASE CLUSTERS */}
-            <section className="space-y-5">
-              {showcaseClusters.map((cluster) => (
-                <div
-                  key={cluster.title}
-                  className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-4 sm:p-5 space-y-4"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="font-display text-base sm:text-lg font-bold text-white">
-                      {cluster.title}
-                    </h2>
-                    <span className="rounded-md bg-[#ff6b00]/20 px-2.5 py-1 text-xs font-bold text-[#ff9d52]">
-                      {cluster.badge}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {cluster.items.slice(0, 3).map((item) => renderCompactCard(item))}
-                  </div>
-                </div>
-              ))}
-            </section>
-
-            {/* Verified Multi-Vendor Directory Strip */}
-            <section className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-display text-base font-bold text-white">
-                  Verified Mega Store Vendors
-                </h3>
-                <span className="text-xs text-slate-300">Click any vendor to visit their Storefront</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {sellers.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => onOpenSellerStorefront(s.id)}
-                    className="flex items-center justify-between rounded-xl border border-white/15 bg-[#061233] p-3 text-left"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-white truncate">
-                        <Store className="h-3.5 w-3.5 text-[#ff6b00] shrink-0" />
-                        <span className="truncate">{s.name}</span>
-                        {s.verified && <BadgeCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />}
-                      </div>
-                      <div className="text-[11px] text-slate-400 truncate mt-0.5">
-                        {s.followersCount} followers · {s.plan.toUpperCase()} store
-                      </div>
-                    </div>
-                    <ChevronRight className="h-4 w-4 text-[#ff9d52] shrink-0" />
-                  </button>
-                ))}
-              </div>
-            </section>
-
-            {/* Split Row: Smart Bundle + Recently Viewed (3 compact items per box) */}
-            <section className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-stretch">
-              <div className="lg:col-span-6 flex flex-col justify-between rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-4">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <h3 className="font-display text-lg font-bold text-white">
-                      Smart Bundle For You
-                    </h3>
-                    <p className="text-xs text-slate-300">3 essentials packed together</p>
-                  </div>
-                  <span className="rounded-full bg-[#ff6b00]/20 border border-[#ff6b00]/40 px-3 py-1 text-xs font-semibold text-[#ff9d52]">
-                    Save 20%
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 items-center gap-2 sm:gap-3">
-                  {BUNDLE_ITEMS.map((item, index) => (
-                    <div
-                      key={item.id}
-                      className="relative flex flex-col items-center rounded-xl border border-white/10 bg-[#061233] p-2.5"
+                      onClick={() => {
+                        setSelectedCategory(cat.name);
+                        setSelectedSubcategory('All');
+                        onSetActiveTab('categories');
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-[#ff6b00] hover:text-white transition"
                     >
-                      <ProductArtwork
-                        artworkType={item.artworkType}
-                        alt={item.label}
-                        className="h-20 w-full rounded-lg"
-                      />
-                      <span className="mt-1.5 text-[11px] text-slate-200 text-center truncate w-full">
-                        {item.label}
-                      </span>
-                      {index < BUNDLE_ITEMS.length - 1 && (
-                        <span className="hidden sm:flex absolute -right-2.5 top-1/2 -translate-y-1/2 z-10 h-5 w-5 items-center justify-center rounded-full bg-[#ff6b00] text-[11px] font-bold text-white">
-                          +
-                        </span>
-                      )}
-                    </div>
+                      <span className="truncate">{cat.name}</span>
+                      <ChevronRight className="h-3.5 w-3.5 opacity-70" />
+                    </button>
                   ))}
                 </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-                  <div className="flex items-baseline gap-2.5 tabular-nums">
-                    <span className="font-display text-xl font-bold text-white">$212.00</span>
-                    <span className="text-xs text-slate-400 line-through">$265.00</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onAddBundleToCart}
-                    className="inline-flex items-center gap-2 rounded-xl bg-[#ff6b00] px-4 py-2 text-xs sm:text-sm font-bold text-white"
-                  >
-                    <span>Add Bundle to Cart</span>
-                    <ShoppingBag className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="lg:col-span-6 flex flex-col justify-between rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-display text-lg font-bold text-white">Recently Viewed</h3>
-                  <button
-                    type="button"
-                    onClick={() => onSetActiveTab('categories')}
-                    className="rounded px-2 py-0.5 text-xs font-medium text-slate-200"
-                  >
-                    View all
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                  {recentlyViewedProducts.map((item) => renderCompactCard(item))}
-                </div>
-
                 <button
                   type="button"
                   onClick={() => onSetActiveTab('categories')}
-                  className="flex w-full items-center justify-between rounded-xl border border-white/15 bg-[#061233] px-4 py-2 text-xs sm:text-sm font-medium text-white"
+                  className="mt-2 rounded-xl border border-white/15 bg-[#061233] py-2 text-xs font-bold text-[#ff9d52]"
                 >
-                  <span className="mx-auto">Browse All Marketplace Products</span>
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              </div>
-            </section>
-
-            {/* 3-Column Exclusive Perks Row */}
-            <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <div className="flex flex-col justify-between rounded-2xl border border-[#ff6b00]/30 bg-gradient-to-br from-[#0e2666] to-[#061233] p-5 space-y-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#ff6b00]/25 text-[#ff6b00]">
-                    <Tag className="h-3.5 w-3.5" />
-                  </div>
-                  <span className="text-sm font-medium text-white">Your Exclusive Offer</span>
-                </div>
-                <div className="text-center space-y-1">
-                  <div className="font-display text-2xl font-bold text-[#ff9d52]">Extra 15% Off</div>
-                  <div className="text-xs text-slate-200">On orders above $100</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onApplyPromo('ALEX15')}
-                  className={`w-full rounded-xl border py-2 text-xs font-bold tracking-wide ${
-                    activePromoCode === 'ALEX15'
-                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                      : 'border-white/20 bg-[#ff6b00] text-white'
-                  }`}
-                >
-                  {activePromoCode === 'ALEX15'
-                    ? 'Applied: ALEX15 (15% Off)'
-                    : 'Use Code: ALEX15'}
+                  View All Categories
                 </button>
               </div>
 
-              <div className="flex flex-col justify-between rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#ff6b00]/20 text-[#ff6b00]">
-                    <Crown className="h-3.5 w-3.5" />
-                  </div>
-                  <span className="text-sm font-medium text-white">
-                    {currentUser?.vipTier || 'Bronze'} VIP Status
-                  </span>
-                </div>
-                <div className="text-xs text-slate-300">
-                  Earn 10 pts per $1 &amp; upgrade to Silver/Gold/Platinum VIP perks.
-                </div>
-                <div className="space-y-2">
-                  <div className="text-xs font-medium text-slate-200 tabular-nums">
-                    {rewardsPoints.toLocaleString()} / 3,000 pts
-                  </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#040c24]">
+              <div
+                onMouseEnter={() => setHeroPaused(true)}
+                onMouseLeave={() => setHeroPaused(false)}
+                className="lg:col-span-9 relative overflow-hidden rounded-2xl border border-white/15 bg-[#0a1d4e] shadow-2xl"
+              >
+                <div className="relative h-[300px] sm:h-[360px] lg:h-[390px] w-full">
+                  {HERO_SLIDES.map((slide, idx) => (
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-[#ff6b00] to-amber-400"
-                      style={{ width: `${loyaltyProgress}%` }}
-                    />
-                  </div>
-                </div>
-              </div>
+                      key={slide.id}
+                      className={`absolute inset-0 transition-opacity duration-700 ${
+                        idx === heroSlideIdx
+                          ? 'opacity-100 z-10'
+                          : 'opacity-0 z-0 pointer-events-none'
+                      }`}
+                    >
+                      <img
+                        src={slide.imageUrl}
+                        alt={slide.alt}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover object-center"
+                      />
 
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/15 bg-[#0a1d4e] p-5">
-                <div className="space-y-2.5">
-                  <div className="flex items-center gap-2">
-                    <Gift className="h-4 w-4 text-[#ff6b00]" />
-                    <span className="text-sm font-semibold text-white">Birthday Treat</span>
-                  </div>
-                  <p className="text-xs text-slate-300">Claim +250 Loyalty Points</p>
+                      {slide.showTextOverlay && (
+                        <>
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#061233]/92 via-[#0a1d4e]/55 to-transparent" />
+                          <div className="relative z-10 flex h-full max-w-xl flex-col justify-center p-6 sm:p-10 space-y-4">
+                            <h2
+                              className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-[1.1]"
+                              style={{ textWrap: 'balance' }}
+                            >
+                              {slide.title} <br />
+                              <span className="text-[#ff6b00]">{slide.highlight}</span>
+                            </h2>
+                            <p className="text-sm sm:text-base text-slate-200 max-w-sm">
+                              {slide.subtitle}
+                            </p>
+                            <div className="pt-1 flex flex-wrap gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => onSetActiveTab('categories')}
+                                className="inline-flex items-center gap-2 rounded-xl bg-[#ff6b00] px-5 py-2.5 text-sm font-bold text-white shadow-[0_8px_24px_rgba(255,107,0,0.35)]"
+                              >
+                                <span>{slide.ctaLabel}</span>
+                                <ArrowRight className="h-4 w-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onSetActiveTab('promos')}
+                                className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-[#061233]/80 px-4 py-2.5 text-sm font-bold text-white"
+                              >
+                                <Tag className="h-4 w-4 text-[#ff6b00]" />
+                                <span>Hot Deals</span>
+                              </button>
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ))}
+
                   <button
                     type="button"
-                    disabled={birthdayClaimed}
-                    onClick={onClaimBirthday}
-                    className={`rounded-xl border px-4 py-1.5 text-xs font-bold ${
-                      birthdayClaimed
-                        ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-300 cursor-default'
-                        : 'border-[#ff6b00] bg-[#ff6b00] text-white'
+                    onClick={() => setHeroLiked((prev) => !prev)}
+                    aria-label="Favorite featured collection"
+                    className={`absolute right-4 top-4 z-20 flex h-10 w-10 items-center justify-center rounded-full border backdrop-blur-md ${
+                      heroLiked
+                        ? 'border-[#ff6b00] bg-[#ff6b00] text-white'
+                        : 'border-white/25 bg-[#061233]/65 text-white'
                     }`}
                   >
-                    {birthdayClaimed ? 'Claimed (+250 pts)' : 'Claim Now'}
+                    <Heart className={`h-4 w-4 ${heroLiked ? 'fill-current' : ''}`} />
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setHeroSlideIdx((prev) => (prev - 1 + HERO_SLIDES.length) % HERO_SLIDES.length)
+                    }
+                    aria-label="Previous hero slide"
+                    className="absolute left-3 top-1/2 z-20 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-[#061233]/75 text-white backdrop-blur-md"
+                  >
+                    <ChevronLeft className="h-5 w-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHeroSlideIdx((prev) => (prev + 1) % HERO_SLIDES.length)}
+                    aria-label="Next hero slide"
+                    className="absolute right-3 top-1/2 z-20 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-[#061233]/75 text-white backdrop-blur-md"
+                  >
+                    <ChevronRight className="h-5 w-5" />
+                  </button>
+
+                  <div className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 flex items-center gap-2 rounded-full bg-[#061233]/75 px-3 py-1.5 backdrop-blur-md">
+                    {HERO_SLIDES.map((s, idx) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => setHeroSlideIdx(idx)}
+                        aria-label={`Go to slide ${idx + 1}: ${currentSlide.id}`}
+                        className={`h-2 rounded-full transition-all ${
+                          idx === heroSlideIdx ? 'w-7 bg-[#ff6b00]' : 'w-2 bg-white/40'
+                        }`}
+                      />
+                    ))}
+                  </div>
                 </div>
-                <Crown className="h-12 w-12 text-[#ff6b00] shrink-0" />
               </div>
             </section>
+
+            {/* Active Admin Ad Banner Strip */}
+            {adBanners.some((b) => b.isActive) && (
+              <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {adBanners
+                  .filter((b) => b.isActive)
+                  .slice(0, 2)
+                  .map((banner) => (
+                    <div
+                      key={banner.id}
+                      className="rounded-2xl border border-white/15 bg-gradient-to-r from-[#0e2666] to-[#061233] p-4 flex items-center justify-between gap-4"
+                    >
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-[#ff9d52]">
+                          Featured Campaign
+                        </span>
+                        <h3 className="font-display text-base font-bold text-white">
+                          {banner.title}
+                        </h3>
+                        <p className="text-xs text-slate-300">{banner.subtitle}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onSetActiveTab('promos')}
+                        className="rounded-xl bg-[#ff6b00] px-3.5 py-2 text-xs font-bold text-white shrink-0"
+                      >
+                        {banner.ctaLabel || 'Shop'}
+                      </button>
+                    </div>
+                  ))}
+              </section>
+            )}
+
+            {/* All Admin-Managed Homepage Sections */}
+            {orderedHomepageSections.map((sec) => renderSectionBlock(sec))}
           </div>
         )}
 
-        {/* TAB: ALL PRODUCTS + ADVANCED DISCOVERY */}
+        {/* TAB: ALL PRODUCTS + CATEGORY/SUBCATEGORY + PAGINATION */}
         {activeTab === 'categories' && (
           <section className="space-y-5">
             <div className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-4 space-y-4">
@@ -1245,7 +2118,8 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 <div>
                   <h2 className="font-display text-xl font-bold text-white">Explore Mega Store</h2>
                   <p className="text-xs text-slate-300">
-                    {filteredProducts.length} real items · Pay-on-Delivery across Kogi State
+                    {filteredProducts.length} real items · Naira (₦) pricing · Pay-on-Delivery
+                    across Kogi State
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1294,11 +2168,14 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {categories.map((cat) => (
+                  {categoryFilterList.map((cat) => (
                     <button
                       key={cat}
                       type="button"
-                      onClick={() => setSelectedCategory(cat)}
+                      onClick={() => {
+                        setSelectedCategory(cat);
+                        setSelectedSubcategory('All');
+                      }}
                       className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
                         selectedCategory === cat
                           ? 'bg-[#ff6b00] text-white'
@@ -1310,23 +2187,42 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   ))}
                 </div>
                 <div className="flex items-center gap-2 text-xs text-slate-300">
-                  <span>Max ${maxPrice}</span>
+                  <span>Max {formatNairaCompact(maxPrice)}</span>
                   <input
                     type="range"
-                    min={50}
-                    max={3000}
-                    step={50}
-                    value={maxPrice}
+                    min={1000}
+                    max={maxCatalogCeiling}
+                    step={5000}
+                    value={Math.min(maxPrice, maxCatalogCeiling)}
                     onChange={(e) => setMaxPrice(Number(e.target.value))}
                     className="mega-range w-28 accent-[#ff6b00]"
                   />
                 </div>
               </div>
+
+              {subcategoryList.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
+                  <span className="text-[11px] text-slate-400 mr-1">Subcategory:</span>
+                  {subcategoryList.map((sub) => (
+                    <button
+                      key={sub}
+                      type="button"
+                      onClick={() => setSelectedSubcategory(sub)}
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                        selectedSubcategory === sub
+                          ? 'bg-emerald-500 text-[#061233] font-bold'
+                          : 'bg-[#061233] text-slate-300'
+                      }`}
+                    >
+                      {sub}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Compact 3-per-row showcase layout inside boxed grid */}
-            <div className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-4">
-              {filteredProducts.length === 0 ? (
+            <div className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-4 space-y-5">
+              {paginatedCatalogProducts.length === 0 ? (
                 <div className="py-10 text-center space-y-3">
                   <p className="text-sm font-semibold text-white">No products match your filters</p>
                   <button
@@ -1334,9 +2230,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     onClick={() => {
                       setSearchQuery('');
                       setSelectedCategory('All');
+                      setSelectedSubcategory('All');
                       setSelectedBrand('All');
                       setMinRating(0);
-                      setMaxPrice(3000);
+                      setMaxPrice(maxCatalogCeiling);
                     }}
                     className="rounded-xl bg-[#ff6b00] px-4 py-2 text-xs font-bold text-white"
                   >
@@ -1344,23 +2241,77 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                  {filteredProducts.map((product) => renderCompactCard(product))}
-                </div>
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    {paginatedCatalogProducts.map((product) => renderCompactCard(product))}
+                  </div>
+
+                  {/* Pagination */}
+                  {totalCatalogPages > 1 && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-white/10 text-xs">
+                      <span className="text-slate-300">
+                        Page {catalogPage} of {totalCatalogPages} ({filteredProducts.length} items)
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={catalogPage <= 1}
+                          onClick={() => setCatalogPage((p) => Math.max(1, p - 1))}
+                          className="rounded-lg border border-white/15 bg-[#061233] px-3 py-1.5 font-semibold text-white disabled:opacity-40"
+                        >
+                          Prev
+                        </button>
+                        {Array.from({ length: totalCatalogPages }).map((_, i) => (
+                          <button
+                            key={i + 1}
+                            type="button"
+                            onClick={() => setCatalogPage(i + 1)}
+                            className={`rounded-lg px-2.5 py-1.5 font-bold ${
+                              catalogPage === i + 1
+                                ? 'bg-[#ff6b00] text-white'
+                                : 'bg-[#061233] text-slate-300'
+                            }`}
+                          >
+                            {i + 1}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          disabled={catalogPage >= totalCatalogPages}
+                          onClick={() => setCatalogPage((p) => Math.min(totalCatalogPages, p + 1))}
+                          className="rounded-lg border border-white/15 bg-[#061233] px-3 py-1.5 font-semibold text-white disabled:opacity-40"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </section>
         )}
 
-        {/* TAB: MEGA AI & VISUAL SEARCH */}
-        {activeTab === 'mega-ai' && (
-          <MegaAiVisualSearchView
+        {/* TAB: PROMOS & DEALS */}
+        {activeTab === 'promos' && (
+          <PromotionsShowcaseView
             products={products}
-            currentUser={currentUser}
-            configStatus={configStatus}
+            promotions={promotions}
+            activePromoCode={activePromoCode}
             onSelectProduct={onSelectProduct}
-            onAddToCart={onAddToCart}
-            onTogglePrivacy={onToggleAiPrivacy}
+            onAddToCart={(id, qty) => onAddToCart(id, qty)}
+            onApplyPromo={onApplyPromo}
+            onToast={onToast}
+          />
+        )}
+
+        {/* TAB: LIVE AUTOMATIC TRACKING */}
+        {activeTab === 'track-order' && (
+          <OrderTrackingView
+            initialTrackingCode={activeTrackCode}
+            userSuborders={suborders}
+            liveRevision={liveRevision}
+            onToast={onToast}
           />
         )}
 
@@ -1393,7 +2344,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             liveSessions={liveSessions}
             products={products}
             currentUser={currentUser}
-            onAddToCart={onAddToCart}
+            onAddToCart={(id, qty) => onAddToCart(id, qty)}
             onRefresh={onRefreshBootstrap}
             onToast={onToast}
           />
@@ -1440,8 +2391,12 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 </div>
                 <div className="flex items-center justify-between">
                   <div className="flex items-baseline gap-2 tabular-nums">
-                    <span className="font-display text-2xl font-bold text-white">$212.00</span>
-                    <span className="text-sm text-slate-400 line-through">$265.00</span>
+                    <span className="font-display text-2xl font-bold text-white">
+                      {formatNaira(38000)}
+                    </span>
+                    <span className="text-sm text-slate-400 line-through">
+                      {formatNaira(47500)}
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -1550,16 +2505,16 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 </div>
               </div>
 
-              {/* Kogi State & Paystack Orders */}
+              {/* Orders & Tracking */}
               <div className="lg:col-span-7 space-y-4 rounded-2xl border border-white/15 bg-[#0a1d4e] p-5">
                 <div className="flex items-center justify-between">
                   <h3 className="font-display text-lg font-bold text-white">My Orders</h3>
                   <button
                     type="button"
-                    onClick={() => setShowTrackModal(true)}
-                    className="rounded px-2 py-1 text-xs font-semibold text-[#ff9d52]"
+                    onClick={() => handleTrackShortcut()}
+                    className="rounded bg-[#ff6b00]/20 px-2.5 py-1 text-xs font-semibold text-[#ff9d52]"
                   >
-                    Track by ID
+                    Open Live Tracker
                   </button>
                 </div>
                 <div className="space-y-2.5 max-h-72 overflow-y-auto">
@@ -1575,7 +2530,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                           size="sm"
                         />
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
                             <span className="font-mono-num font-bold text-white">#{order.id}</span>
                             <span className="text-slate-300">· {order.kogiZone}</span>
                             {order.deliveryOtp && (
@@ -1589,13 +2544,23 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                           </div>
                         </div>
                       </div>
-                      <div className="flex items-center gap-3 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <span className="font-mono-num text-sm font-bold text-white">
-                          ${order.total.toFixed(2)}
+                          {formatNaira(order.total)}
                         </span>
                         <span className="rounded-md bg-[#0a1d4e] px-2.5 py-1 text-[11px] font-semibold text-[#ff9d52]">
                           {order.status}
                         </span>
+                        {order.trackingCode && (
+                          <button
+                            type="button"
+                            onClick={() => handleTrackShortcut(order.trackingCode)}
+                            className="rounded-lg bg-[#ff6b00] px-2.5 py-1 text-[11px] font-bold text-white"
+                          >
+                            Track
+                          </button>
+                        )}
+                        <OrderInvoiceButton order={order} onToast={onToast} />
                       </div>
                     </div>
                   ))}
@@ -1625,7 +2590,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                           {pkg.name}
                         </span>
                         <span className="font-mono-num text-lg font-bold text-[#ff9d52]">
-                          ${pkg.price.toFixed(2)}
+                          {formatNaira(pkg.price)}
                         </span>
                       </div>
                       <ul className="space-y-1 text-xs text-slate-300">
@@ -1656,6 +2621,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             currentUser={currentUser}
             products={products}
             orders={orders}
+            suborders={suborders}
             orderMessages={orderMessages}
             sellerInbox={sellerInbox}
             settings={settings}
@@ -1666,6 +2632,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             onPayAffiliateFee={onPayAffiliateFee}
             onCopyAffiliateLink={onCopyAffiliateLink}
             onUserUpdated={onUserUpdated}
+            onRefreshBootstrap={onRefreshBootstrap}
             onOpenSellerStorefront={onOpenSellerStorefront}
             onToast={onToast}
           />
@@ -1675,6 +2642,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         {activeTab === 'delivery-portal' && (
           <DeliveryPortalView
             orders={orders}
+            suborders={suborders}
             onUpdateStatus={onUpdateOrderStatus}
             onRefresh={onRefreshBootstrap}
             onToast={onToast}
@@ -1687,9 +2655,11 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             currentUser={currentUser}
             priceAlerts={priceAlerts}
             orders={orders}
+            notifications={notifications}
             configStatus={configStatus}
             onUserUpdated={onUserUpdated}
             onRefresh={onRefreshBootstrap}
+            onTrackOrder={(code) => handleTrackShortcut(code)}
             onToast={onToast}
           />
         )}
@@ -1702,10 +2672,171 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             followedSellerIds={followedSellerIds}
             onToggleFollowSeller={onToggleFollowSeller}
             onSelectProduct={onSelectProduct}
-            onAddToCart={onAddToCart}
+            onAddToCart={(id, qty) => onAddToCart(id, qty)}
             onToast={onToast}
           />
         )}
+
+        {/* PHASE 1: NEWSLETTER BAR + COMPREHENSIVE MARKETPLACE FOOTER */}
+        <footer className="mt-10 rounded-2xl border border-white/15 bg-[#040c24] p-6 sm:p-8 space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center border-b border-white/10 pb-6">
+            <div className="lg:col-span-6 space-y-1.5">
+              <div className="inline-flex items-center gap-2 text-xs font-bold text-[#ff9d52]">
+                <Mail className="h-4 w-4" />
+                <span>Mega Store Nigeria Insider Alerts</span>
+              </div>
+              <h3 className="font-display text-lg font-bold text-white">
+                Subscribe for Flash Sales, Coupons &amp; Restock Drops
+              </h3>
+              <p className="text-xs text-slate-300">
+                Get verified promo codes, seasonal markdown alerts, and same-day Kogi deals in your
+                inbox.
+              </p>
+            </div>
+            <form
+              onSubmit={handleNewsletterSubscribe}
+              className="lg:col-span-6 flex flex-col sm:flex-row gap-2"
+            >
+              <input
+                type="email"
+                required
+                value={nlEmail}
+                onChange={(e) => setNlEmail(e.target.value)}
+                placeholder="Enter your email address..."
+                className="flex-1 rounded-xl border border-white/15 bg-[#0a1d4e] px-4 py-2.5 text-sm text-white placeholder:text-slate-400 focus:border-[#ff6b00] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={nlSubmitting}
+                className="rounded-xl bg-[#ff6b00] px-5 py-2.5 text-xs font-bold text-white shrink-0"
+              >
+                {nlSubmitting ? 'Subscribing...' : 'Subscribe Free'}
+              </button>
+            </form>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 text-xs">
+            <div className="space-y-2">
+              <div className="font-display font-bold text-white uppercase tracking-wider text-[11px]">
+                Customer Service
+              </div>
+              <ul className="space-y-1.5 text-slate-300">
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => handleTrackShortcut()}
+                    className="hover:text-[#ff9d52]"
+                  >
+                    Track My Order
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => setShowSupportModal(true)}
+                    className="hover:text-[#ff9d52]"
+                  >
+                    Help &amp; Support Centre
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => setShowCookieModal(true)}
+                    className="hover:text-[#ff9d52]"
+                  >
+                    Cookie Preferences
+                  </button>
+                </li>
+              </ul>
+            </div>
+
+            <div className="space-y-2">
+              <div className="font-display font-bold text-white uppercase tracking-wider text-[11px]">
+                Departments
+              </div>
+              <ul className="space-y-1.5 text-slate-300">
+                {activeCategories.slice(0, 4).map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory(c.name);
+                        onSetActiveTab('categories');
+                      }}
+                      className="hover:text-[#ff9d52]"
+                    >
+                      {c.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="space-y-2">
+              <div className="font-display font-bold text-white uppercase tracking-wider text-[11px]">
+                Earn &amp; Sell
+              </div>
+              <ul className="space-y-1.5 text-slate-300">
+                <li>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      currentUser ? onSetActiveTab('seller-hub') : onOpenAuth('register')
+                    }
+                    className="hover:text-[#ff9d52]"
+                  >
+                    Sell on Mega Store (0% Upload Fee)
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      currentUser ? onSetActiveTab('seller-hub') : onOpenAuth('register')
+                    }
+                    className="hover:text-[#ff9d52]"
+                  >
+                    Affiliate Partner Network
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => onSetActiveTab('rewards')}
+                    className="hover:text-[#ff9d52]"
+                  >
+                    VIP Rewards &amp; Points
+                  </button>
+                </li>
+              </ul>
+            </div>
+
+            <div className="space-y-2">
+              <div className="font-display font-bold text-white uppercase tracking-wider text-[11px]">
+                Payment &amp; Delivery
+              </div>
+              <div className="text-slate-300 space-y-1">
+                <div>Pay on Delivery (Kogi State)</div>
+                <div>Paystack Cards &amp; USSD (NGN)</div>
+                <div>Admin-Verified Bank Transfer</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4 text-[11px] text-slate-400">
+            <span>© {new Date().getFullYear()} Mega Store Nigeria · Shop Smart. Live Better.</span>
+            {isOwner && onOpenAdminPanel && (
+              <button
+                type="button"
+                onClick={onOpenAdminPanel}
+                className="text-emerald-300 font-semibold hover:underline"
+              >
+                Open Owner Admin Panel
+              </button>
+            )}
+          </div>
+        </footer>
       </main>
 
       {/* Mobile Bottom Navigation */}
@@ -1732,21 +2863,21 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => onSetActiveTab('mega-ai')}
+          onClick={() => onSetActiveTab('promos')}
           className="flex items-center gap-1 rounded-full bg-[#ff6b00] px-3 py-1.5 text-[11px] font-bold text-white"
         >
-          <Sparkles className="h-3.5 w-3.5" />
-          <span>Mega AI</span>
+          <Flame className="h-3.5 w-3.5" />
+          <span>Deals</span>
         </button>
         <button
           type="button"
-          onClick={() => onSetActiveTab('mega-together')}
+          onClick={() => handleTrackShortcut()}
           className={`flex flex-col items-center gap-0.5 rounded px-2 py-1 text-[10px] ${
-            activeTab === 'mega-together' ? 'text-[#ff6b00]' : 'text-slate-300'
+            activeTab === 'track-order' ? 'text-[#ff6b00]' : 'text-slate-300'
           }`}
         >
-          <Users className="h-4 w-4" />
-          <span>Group</span>
+          <Truck className="h-4 w-4" />
+          <span>Track</span>
         </button>
         <button
           type="button"
@@ -1758,7 +2889,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
           className="flex flex-col items-center gap-0.5 rounded px-2 py-1 text-[10px] text-slate-200"
         >
           <Store className="h-4 w-4" />
-          <span>{currentUser ? 'Hub' : 'Sign In'}</span>
+          <span>{currentUser ? 'Account' : 'Sign In'}</span>
         </button>
       </nav>
 
@@ -1768,23 +2899,107 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
         products={comparedProducts}
         onClose={() => setCompareOpen(false)}
         onRemoveCompare={onToggleCompare}
-        onAddToCart={onAddToCart}
+        onAddToCart={(id, qty) => onAddToCart(id, qty)}
       />
 
-      {/* Track Order Modal */}
-      {showTrackModal && (
+      {/* Footer Cookie Preferences Modal */}
+      {showCookieModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#08173e] p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Truck className="h-5 w-5 text-[#ff6b00]" />
-                <h3 className="font-display text-lg font-bold text-white">
-                  Track Kogi State Delivery
-                </h3>
+              <div className="flex items-center gap-2 font-display text-lg font-bold text-white">
+                <Cookie className="h-5 w-5 text-[#ff6b00]" />
+                <span>Cookie &amp; Privacy Settings</span>
               </div>
               <button
                 type="button"
-                onClick={() => setShowTrackModal(false)}
+                onClick={() => setShowCookieModal(false)}
+                className="rounded p-1 text-slate-300"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="space-y-2.5 text-xs">
+              <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#061233] p-3">
+                <span className="font-bold text-white">Essential Session Cookies</span>
+                <span className="text-emerald-400 font-bold">Always Active</span>
+              </div>
+              <label className="flex items-center justify-between rounded-xl border border-white/10 bg-[#061233] p-3 cursor-pointer">
+                <span className="font-bold text-white">Analytics Cookies</span>
+                <input
+                  type="checkbox"
+                  checked={cookieAnalytics}
+                  onChange={(e) => setCookieAnalytics(e.target.checked)}
+                  className="h-4 w-4 accent-[#ff6b00]"
+                />
+              </label>
+              <label className="flex items-center justify-between rounded-xl border border-white/10 bg-[#061233] p-3 cursor-pointer">
+                <span className="font-bold text-white">Promotional Offers</span>
+                <input
+                  type="checkbox"
+                  checked={cookieMarketing}
+                  onChange={(e) => setCookieMarketing(e.target.checked)}
+                  className="h-4 w-4 accent-[#ff6b00]"
+                />
+              </label>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                await apiRequest('/api/cookie-preferences', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    essential: true,
+                    analytics: cookieAnalytics,
+                    marketing: cookieMarketing,
+                  }),
+                }).catch(() => {});
+                setShowCookieModal(false);
+                onToast('Cookie preferences saved.');
+              }}
+              className="w-full rounded-xl bg-[#ff6b00] py-2.5 text-xs font-bold text-white"
+            >
+              Save Cookie Preferences
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Footer Quick Customer Service Ticket Modal */}
+      {showSupportModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                await apiRequest('/api/support-tickets', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    userName: supportName || currentUser?.fullName || 'Guest Customer',
+                    userEmail: supportEmail || currentUser?.email || '',
+                    subject: supportSubject,
+                    category: 'Order Support',
+                    message: supportMsg,
+                  }),
+                });
+                setSupportSubject('');
+                setSupportMsg('');
+                setShowSupportModal(false);
+                onToast('Support request sent! Our desk will contact you.');
+              } catch (err) {
+                onToast(err instanceof Error ? err.message : 'Unable to send support ticket.');
+              }
+            }}
+            className="w-full max-w-md rounded-2xl border border-white/15 bg-[#08173e] p-6 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 font-display text-lg font-bold text-white">
+                <HelpCircle className="h-5 w-5 text-[#ff6b00]" />
+                <span>Customer Service Centre</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSupportModal(false)}
                 className="rounded p-1 text-slate-300"
               >
                 <X className="h-5 w-5" />
@@ -1792,87 +3007,43 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             </div>
             <input
               type="text"
-              value={trackOrderId}
-              onChange={(e) => setTrackOrderId(e.target.value)}
-              placeholder="Enter Order ID (e.g. MS-1050)"
-              className="w-full rounded-xl border border-white/15 bg-[#050f2b] px-3.5 py-2.5 text-sm font-mono-num text-white"
+              required
+              value={supportName}
+              onChange={(e) => setSupportName(e.target.value)}
+              placeholder="Your Name"
+              className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
             />
-            {trackedOrder ? (
-              <div className="rounded-xl border border-white/15 bg-[#0a1d4e] p-4 space-y-2 text-xs">
-                <div className="flex justify-between">
-                  <span className="font-mono-num font-bold text-white">#{trackedOrder.id}</span>
-                  <span className="font-semibold text-[#ff9d52]">{trackedOrder.status}</span>
-                </div>
-                <div className="flex items-center gap-1.5 text-slate-200">
-                  <MapPin className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>{trackedOrder.kogiZone}</span>
-                </div>
-                <div className="text-slate-300">{trackedOrder.shippingAddress}</div>
-                <div className="pt-2 border-t border-white/10 flex justify-between font-semibold text-white tabular-nums">
-                  <span>Total ({trackedOrder.paymentMethod})</span>
-                  <span>${trackedOrder.total.toFixed(2)}</span>
-                </div>
-              </div>
-            ) : (
-              <div className="text-xs text-slate-300">
-                No order found with ID &quot;{trackOrderId}&quot;.
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Style Profile Modal */}
-      {showStyleModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#08173e] p-6 space-y-5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-5 w-5 text-[#ff6b00]" />
-                <h3 className="font-display text-lg font-bold text-white">Your Style Profile</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowStyleModal(false)}
-                className="rounded p-1 text-slate-300"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {[
-                'Minimalist Tech',
-                'Warm Fragrance',
-                'Navy & Orange',
-                'Studio Audio',
-                'Home Craft',
-                'Digital Courses',
-              ].map((tag) => {
-                const active = styleTags.includes(tag);
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() => toggleStyleTag(tag)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                      active
-                        ? 'bg-[#ff6b00] text-white'
-                        : 'border border-white/15 bg-[#0a1d4e] text-slate-200'
-                    }`}
-                  >
-                    {tag}
-                  </button>
-                );
-              })}
-            </div>
+            <input
+              type="email"
+              required
+              value={supportEmail}
+              onChange={(e) => setSupportEmail(e.target.value)}
+              placeholder="Your Email"
+              className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+            />
+            <input
+              type="text"
+              required
+              value={supportSubject}
+              onChange={(e) => setSupportSubject(e.target.value)}
+              placeholder="Subject (e.g. Tracking or Payment)"
+              className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+            />
+            <textarea
+              rows={3}
+              required
+              value={supportMsg}
+              onChange={(e) => setSupportMsg(e.target.value)}
+              placeholder="How can we assist you today?"
+              className="w-full rounded-xl border border-white/15 bg-[#061233] p-3 text-xs text-white"
+            />
             <button
-              type="button"
-              onClick={() => setShowStyleModal(false)}
-              className="w-full rounded-xl bg-[#ff6b00] py-2.5 text-sm font-bold text-white"
+              type="submit"
+              className="w-full rounded-xl bg-[#ff6b00] py-2.5 text-xs font-bold text-white"
             >
-              Save Preferences
+              Submit Support Request
             </button>
-          </div>
+          </form>
         </div>
       )}
     </div>

@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Copy,
   CreditCard,
-  DollarSign,
   Edit3,
   ExternalLink,
   FileCheck2,
@@ -23,9 +22,11 @@ import {
   TrendingUp,
   Truck,
   Upload,
+  Wallet,
   X,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { formatNaira } from '../lib/currency';
 import {
   AffiliateDashboardResponse,
   AffiliatePlanConfig,
@@ -140,12 +141,17 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
   const [form, setForm] = useState({
     name: '',
     brand: currentUser.businessName || currentUser.fullName,
-    category: 'Digital Products',
-    price: '49',
-    originalPrice: '69',
+    category: 'Electronics',
+    subcategory: '',
+    sku: '',
+    price: '15000',
+    originalPrice: '20000',
     stock: '30',
     affiliateCommissionPct: '8',
     isFlashSale: true,
+    shippingInfo: 'Same-day Kogi State dispatch · Pay on Delivery eligible',
+    colorsCsv: '',
+    sizesCsv: '',
     description: '',
     imageUrl: REAL_PHOTO_PRESETS[0].url,
     imageDataUrl: '',
@@ -160,7 +166,7 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawBank, setWithdrawBank] = useState('');
   const [adProdId, setAdProdId] = useState('');
-  const [adBudget, setAdBudget] = useState('40');
+  const [adBudget, setAdBudget] = useState('5000');
   const [adPlacement, setAdPlacement] = useState('homepage');
 
   const loadAffiliateDashboard = React.useCallback(async () => {
@@ -208,12 +214,17 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
     setForm({
       name: '',
       brand: currentUser.businessName || currentUser.fullName,
-      category: 'Audio',
-      price: '49',
-      originalPrice: '69',
+      category: 'Electronics',
+      subcategory: '',
+      sku: '',
+      price: '15000',
+      originalPrice: '20000',
       stock: '25',
       affiliateCommissionPct: '8',
       isFlashSale: true,
+      shippingInfo: 'Same-day Kogi State dispatch · Pay on Delivery eligible',
+      colorsCsv: '',
+      sizesCsv: '',
       description: '',
       imageUrl: REAL_PHOTO_PRESETS[0].url,
       imageDataUrl: '',
@@ -227,11 +238,16 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
       name: p.name,
       brand: p.brand,
       category: p.category,
+      subcategory: p.subcategory || '',
+      sku: p.sku || '',
       price: String(p.price),
       originalPrice: p.originalPrice ? String(p.originalPrice) : '',
       stock: String(p.stock),
       affiliateCommissionPct: String(p.affiliateCommissionPct),
       isFlashSale: Boolean(p.isFlashSale),
+      shippingInfo: p.shippingInfo || 'Same-day Kogi State dispatch · Pay on Delivery eligible',
+      colorsCsv: (p.colors || []).join(', '),
+      sizesCsv: (p.sizes || []).join(', '),
       description: p.description,
       imageUrl: p.imageUrl || REAL_PHOTO_PRESETS[0].url,
       imageDataUrl: '',
@@ -251,19 +267,32 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) return;
-    const price = Math.max(1, Number(form.price) || 29);
+    const price = Math.max(100, Number(form.price) || 15000);
     const orig = form.originalPrice ? Number(form.originalPrice) : undefined;
+    const colors = form.colorsCsv
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const sizes = form.sizesCsv
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
 
     await onUploadProduct(
       {
         name: form.name.trim(),
         brand: form.brand.trim() || currentUser.fullName,
-        category: form.category.trim() || 'Digital Products',
+        category: form.category.trim() || 'Electronics',
+        subcategory: form.subcategory.trim() || undefined,
+        sku: form.sku.trim() || undefined,
         price,
         originalPrice: orig && orig > price ? orig : undefined,
         stock: Math.max(0, Number(form.stock) || 15),
         affiliateCommissionPct: Math.min(30, Math.max(1, Number(form.affiliateCommissionPct) || 8)),
         isFlashSale: form.isFlashSale,
+        shippingInfo: form.shippingInfo.trim() || undefined,
+        colors: colors.length > 0 ? colors : undefined,
+        sizes: sizes.length > 0 ? sizes : undefined,
         description:
           form.description.trim() ||
           'Posted on Mega Store with Pay-on-Delivery across Kogi State.',
@@ -412,7 +441,7 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
             <div className="rounded-xl border border-white/15 bg-[#061233]/70 px-4 py-2.5 text-xs tabular-nums">
               <div className="text-slate-300">Seller Balance</div>
               <div className="font-mono-num text-lg font-bold text-emerald-400">
-                ${currentUser.sellerEarnings.toFixed(2)}
+                {formatNaira(currentUser.sellerEarnings)}
               </div>
             </div>
           )}
@@ -420,7 +449,7 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
             <div className="rounded-xl border border-white/15 bg-[#061233]/70 px-4 py-2.5 text-xs tabular-nums">
               <div className="text-slate-300">Affiliate Balance</div>
               <div className="font-mono-num text-lg font-bold text-[#ff9d52]">
-                ${currentUser.affiliateEarnings.toFixed(2)}
+                {formatNaira(currentUser.affiliateEarnings)}
               </div>
             </div>
           )}
@@ -562,7 +591,7 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
                     <div>
                       <h4 className="text-sm font-semibold text-white truncate">{product.name}</h4>
                       <div className="flex items-center justify-between text-xs text-slate-300 tabular-nums mt-1">
-                        <span className="font-bold text-[#ff9d52]">${product.price.toFixed(2)}</span>
+                        <span className="font-bold text-[#ff9d52]">{formatNaira(product.price)}</span>
                         <span>{product.stock} in stock</span>
                       </div>
                       <div className="text-[11px] text-slate-400 mt-1">
@@ -671,9 +700,9 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
                       <div className="font-mono-num">
                         <strong>Seller Payout Net:</strong>{' '}
                         <span className="text-[#16A36A] font-bold">
-                          ${(sub.sellerNetAmount ?? 0).toFixed(2)}
+                          {formatNaira(sub.sellerNetAmount ?? sub.sellerNet ?? 0)}
                         </span>{' '}
-                        (Fee: ${(sub.platformCommissionAmount ?? 0).toFixed(2)})
+                        (Fee: {formatNaira(sub.platformCommissionAmount ?? sub.platformCommission ?? 0)})
                       </div>
                     </div>
 
@@ -795,7 +824,7 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
                       <div className="flex items-center gap-2 tabular-nums">
                         <Truck className="h-3.5 w-3.5 text-[#F58220] shrink-0" />
                         <span>
-                          Total: <strong className="text-[#102B50]">${msg.totalDueOnDelivery.toFixed(2)}</strong>
+                          Total: <strong className="text-[#102B50]">{formatNaira(msg.totalDueOnDelivery)}</strong>
                         </span>
                       </div>
                     </div>
@@ -927,24 +956,24 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
               className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-3"
             >
               <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
-                <DollarSign className="h-5 w-5 text-emerald-400" />
+                <Wallet className="h-5 w-5 text-emerald-400" />
                 <span>Request Payout Withdrawal</span>
               </h3>
               <div className="text-xs text-slate-300 tabular-nums">
                 Available Withdrawable Balance:{' '}
                 <strong className="text-emerald-400">
-                  ${(currentUser.sellerEarnings + currentUser.affiliateEarnings).toFixed(2)}
+                  {formatNaira(currentUser.sellerEarnings + currentUser.affiliateEarnings)}
                 </strong>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
                   type="number"
-                  min={5}
-                  step={0.5}
+                  min={500}
+                  step={100}
                   required
                   value={withdrawAmount}
                   onChange={(e) => setWithdrawAmount(e.target.value)}
-                  placeholder="Amount ($)"
+                  placeholder="Amount (₦)"
                   className="rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
                 />
                 <input
@@ -1012,7 +1041,7 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
               <div className="rounded-xl border border-white/15 bg-[#0a1d4e] p-4">
                 <div className="text-[11px] text-slate-300">Net Earnings</div>
                 <div className="font-display text-2xl font-bold text-emerald-400 tabular-nums">
-                  ${currentUser.sellerEarnings.toFixed(0)}
+                  {formatNaira(currentUser.sellerEarnings, 0)}
                 </div>
               </div>
             </div>
@@ -1032,7 +1061,7 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
               >
                 {myProducts.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} (${p.price})
+                    {p.name} ({formatNaira(p.price, 0)})
                   </option>
                 ))}
               </select>
@@ -1048,10 +1077,10 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
                 </select>
                 <input
                   type="number"
-                  min={10}
+                  min={1000}
                   value={adBudget}
                   onChange={(e) => setAdBudget(e.target.value)}
-                  placeholder="Budget ($)"
+                  placeholder="Budget (₦)"
                   className="rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
                 />
               </div>
@@ -1104,9 +1133,9 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
               { label: 'Total Link Clicks', val: String(affData?.metrics?.clicks ?? 0), tone: 'text-[#102B50]' },
               { label: 'Attributed Orders', val: String(affData?.metrics?.conversions ?? myAffiliateOrders.length), tone: 'text-[#102B50]' },
               { label: 'Conversion Rate', val: `${affData?.metrics?.conversionRate ?? 0}%`, tone: 'text-[#F58220]' },
-              { label: 'Pending Commission', val: `$${(affData?.metrics?.pendingCommission ?? 0).toFixed(2)}`, tone: 'text-[#64748B]' },
-              { label: 'Available Balance', val: `$${(affData?.metrics?.availableCommission ?? currentUser.affiliateEarnings).toFixed(2)}`, tone: 'text-[#16A36A]' },
-              { label: 'Total Paid Out', val: `$${(affData?.metrics?.paidCommission ?? 0).toFixed(2)}`, tone: 'text-[#102B50]' },
+              { label: 'Pending Commission', val: formatNaira(affData?.metrics?.pendingCommission ?? 0), tone: 'text-[#64748B]' },
+              { label: 'Available Balance', val: formatNaira(affData?.metrics?.availableCommission ?? currentUser.affiliateEarnings), tone: 'text-[#16A36A]' },
+              { label: 'Total Paid Out', val: formatNaira(affData?.metrics?.paidCommission ?? 0), tone: 'text-[#102B50]' },
             ].map((m) => (
               <div key={m.label} className="rounded-[14px] border border-[#E2E8F0] bg-white p-4 space-y-1">
                 <div className="text-[11px] font-medium text-[#64748B]">{m.label}</div>
@@ -1141,7 +1170,7 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
                     : [
                         { id: 'free', name: 'Free Affiliate', price: 0, commissionBoostPct: 0, perks: 'Standard link sharing' },
                         { id: 'standard', name: 'Standard Marketer', price: settings.affiliateActivationFee, commissionBoostPct: 2, perks: '+2% Commission Boost & Priority Links' },
-                        { id: 'premium', name: 'Premium Partner', price: 45, commissionBoostPct: 5, perks: '+5% Commission Boost & Direct Admin Campaigns' },
+                        { id: 'premium', name: 'Premium Partner', price: 25000, commissionBoostPct: 5, perks: '+5% Commission Boost & Direct Admin Campaigns' },
                       ]
                   ).map((pl) => (
                     <div
@@ -1154,7 +1183,7 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
                     >
                       <div>
                         <div className="font-bold text-[#102B50]">
-                          {pl.name} · ${pl.price.toFixed(2)}
+                          {pl.name} · {formatNaira(pl.price)}
                         </div>
                         <div className="text-[11px] text-[#64748B]">{pl.perks}</div>
                       </div>
@@ -1199,7 +1228,7 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
                     className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#102B50] bg-[#102B50] py-2.5 text-xs font-bold text-white"
                   >
                     <CreditCard className="h-4 w-4 text-[#F58220]" />
-                    <span>Instant Demo Activate (${settings.affiliateActivationFee}.00)</span>
+                    <span>Activate Affiliate Partner ({formatNaira(settings.affiliateActivationFee)})</span>
                   </button>
                 )}
 
@@ -1253,12 +1282,12 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <input
                     type="number"
-                    min={5}
-                    step="0.5"
+                    min={500}
+                    step="100"
                     required
                     value={affWithdrawAmt}
                     onChange={(e) => setAffWithdrawAmt(e.target.value)}
-                    placeholder="Amount ($)"
+                    placeholder="Amount (₦)"
                     className="rounded-xl border border-[#E2E8F0] bg-[#F4F6F9] px-3 py-2 text-[#172033]"
                   />
                   <input
@@ -1312,7 +1341,7 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
                         <div
                           className="w-full max-w-[32px] rounded-t-md bg-[#F58220] transition-all"
                           style={{ height: `${pct}%` }}
-                          title={`${d.day}: ${d.clicks} clicks, $${d.earnings.toFixed(2)} earned`}
+                          title={`${d.day}: ${d.clicks} clicks, ${formatNaira(d.earnings)} earned`}
                         />
                         <span className="text-[10px] text-[#64748B]">{d.day.slice(5)}</span>
                       </div>
@@ -1337,12 +1366,12 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
                         <div className="min-w-0">
                           <div className="font-bold text-[#102B50] truncate">{p.name}</div>
                           <div className="text-[#64748B]">
-                            Price: ${p.price.toFixed(2)} · Seller: {p.sellerName}
+                            Price: {formatNaira(p.price)} · Seller: {p.sellerName}
                           </div>
                         </div>
                         <div className="flex items-center gap-3 shrink-0">
                           <div className="text-right tabular-nums">
-                            <div className="font-bold text-[#16A36A]">+${payout.toFixed(2)}</div>
+                            <div className="font-bold text-[#16A36A]">+{formatNaira(payout)}</div>
                             <div className="text-[10px] text-[#64748B]">
                               {p.affiliateCommissionPct}% comm.
                             </div>
@@ -1440,10 +1469,10 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs text-slate-300">Sale Price ($)</label>
+                <label className="text-xs text-slate-300">Sale Price (₦)</label>
                 <input
                   type="number"
-                  min={1}
+                  min={100}
                   required
                   value={form.price}
                   onChange={(e) => setForm((f) => ({ ...f, price: e.target.value }))}
@@ -1452,12 +1481,56 @@ export const SellerAffiliateHub: React.FC<SellerAffiliateHubProps> = ({
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs text-slate-300">Original Price (Optional)</label>
+                <label className="text-xs text-slate-300">Original Price (₦, Optional)</label>
                 <input
                   type="number"
-                  min={1}
+                  min={100}
                   value={form.originalPrice}
                   onChange={(e) => setForm((f) => ({ ...f, originalPrice: e.target.value }))}
+                  className="w-full rounded-xl border border-white/15 bg-[#050f2b] px-3.5 py-2 text-sm text-white"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs text-slate-300">SKU (Optional)</label>
+                <input
+                  type="text"
+                  value={form.sku}
+                  onChange={(e) => setForm((f) => ({ ...f, sku: e.target.value }))}
+                  placeholder="MEGA-SKU-001"
+                  className="w-full rounded-xl border border-white/15 bg-[#050f2b] px-3.5 py-2 text-sm text-white"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs text-slate-300">Subcategory (Optional)</label>
+                <input
+                  type="text"
+                  value={form.subcategory}
+                  onChange={(e) => setForm((f) => ({ ...f, subcategory: e.target.value }))}
+                  placeholder="e.g. Headphones"
+                  className="w-full rounded-xl border border-white/15 bg-[#050f2b] px-3.5 py-2 text-sm text-white"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs text-slate-300">Colors (comma-separated)</label>
+                <input
+                  type="text"
+                  value={form.colorsCsv}
+                  onChange={(e) => setForm((f) => ({ ...f, colorsCsv: e.target.value }))}
+                  placeholder="Black, Navy, Orange"
+                  className="w-full rounded-xl border border-white/15 bg-[#050f2b] px-3.5 py-2 text-sm text-white"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs text-slate-300">Sizes (comma-separated)</label>
+                <input
+                  type="text"
+                  value={form.sizesCsv}
+                  onChange={(e) => setForm((f) => ({ ...f, sizesCsv: e.target.value }))}
+                  placeholder="S, M, L, XL"
                   className="w-full rounded-xl border border-white/15 bg-[#050f2b] px-3.5 py-2 text-sm text-white"
                 />
               </div>

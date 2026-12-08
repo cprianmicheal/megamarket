@@ -2,9 +2,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type http from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Express, Request, Response, NextFunction } from 'express';
-import { WebSocketServer, WebSocket } from 'ws';
+import { WebSocketServer, WebSocket, type RawData } from 'ws';
 import {
   buildMegaStoreEmailHtml,
   dispatchTransactionalEmail,
@@ -25,20 +26,30 @@ import {
   inspectProfileImageDataUrl,
   parseCookie,
   sanitizeText,
+  validateSafeUploadDataUrl,
 } from './security.ts';
 
 export const SELLER_ORDER_STATUSES = [
+  'Order Received',
+  'Payment Pending',
+  'Payment Confirmed',
   'New Orders',
   'Accepted Orders',
   'Rejected Orders',
   'Processing',
+  'Preparing for Dispatch',
   'Ready for Dispatch',
+  'Shipped',
   'Dispatched',
   'In Transit',
+  'Arrived at Local Facility',
   'Out for Delivery',
   'Delivered',
+  'Completed',
   'Cancelled',
   'Returned',
+  'Refund Requested',
+  'Refunded',
 ] as const;
 
 export type SellerSuborderStatus = (typeof SELLER_ORDER_STATUSES)[number];
@@ -83,18 +94,18 @@ export function setupRealtimeWebSocketServer(httpServer: http.Server, db: Databa
   const wss = new WebSocketServer({ noServer: true });
   const clients = new Set<WsClientMeta>();
 
-  httpServer.on('upgrade', (request, socket, head) => {
+  httpServer.on('upgrade', (request: IncomingMessage, socket, head) => {
     const rawUrl = request.url || '';
     if (!rawUrl.startsWith('/ws')) {
       return;
     }
 
-    wss.handleUpgrade(request, socket, head, (ws) => {
+    wss.handleUpgrade(request, socket, head, (ws: WebSocket) => {
       wss.emit('connection', ws, request);
     });
   });
 
-  wss.on('connection', (ws, req) => {
+  wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
     const parsedUrl = new URL(req.url || '/ws', 'http://localhost');
     const queryToken = parsedUrl.searchParams.get('token') || '';
     const cookieHeader = req.headers.cookie || '';
@@ -151,7 +162,7 @@ export function setupRealtimeWebSocketServer(httpServer: http.Server, db: Databa
       })
     );
 
-    ws.on('message', (raw) => {
+    ws.on('message', (raw: RawData) => {
       try {
         const msg = JSON.parse(raw.toString()) as { type?: string; trackingCode?: string };
         if (msg.type === 'subscribe:tracking' && typeof msg.trackingCode === 'string') {
@@ -297,6 +308,7 @@ export interface CheckoutQuoteResult {
   platformShareTotal: number;
   affiliateCommissionTotal: number;
   affiliateOwner: Record<string, unknown> | null;
+  appliedPromoTitle?: string;
   appliedCharges: Array<{
     key: string;
     label: string;
@@ -439,13 +451,96 @@ export function computeCheckoutQuote(
   const totalWeightKg = Number(computedItems.reduce((s, i) => s + i.weightKg, 0).toFixed(2));
 
   const promoUpper = sanitizeText(params.promoCode, 30).toUpperCase();
-  let discount = promoUpper === 'ALEX15' && subtotal >= 100 ? Number((subtotal * 0.15).toFixed(2)) : 0;
+  const nowIso = new Date().toISOString();
+  const activePromos = db
+    .prepare(
+      `SELECT * FROM promotions
+       WHERE is_active = 1 AND start_at <= ? AND end_at >= ?
+       AND (usage_limit = 0 OR usage_count < usage_limit)`
+    )
+    .all(nowIso, nowIso) as Array<Record<string, unknown>>;
+
+  let discount = 0;
+  let appliedPromoTitle: string | undefined;
+
+  if (promoUpper) {
+    const matchedCoupon = activePromos.find(
+      (p) => String(p.code || '').trim().toUpperCase() === promoUpper
+    );
+    if (matchedCoupon) {
+      const minOrder = Number(matchedCoupon.min_order_amount || 0);
+      if (subtotal >= minOrder) {
+        const type = String(matchedCoupon.type);
+        if (type === 'discount_fixed' || (Number(matchedCoupon.discount_amount) > 0 && Number(matchedCoupon.discount_pct) === 0)) {
+          discount = Math.min(subtotal, Number(matchedCoupon.discount_amount || 0));
+          appliedPromoTitle = String(matchedCoupon.title);
+        } else if (Number(matchedCoupon.discount_pct) > 0) {
+          discount = Number(((subtotal * Number(matchedCoupon.discount_pct)) / 100).toFixed(2));
+          appliedPromoTitle = String(matchedCoupon.title);
+        }
+      }
+    } else if (promoUpper === 'ALEX15' && subtotal >= 100) {
+      discount = Number((subtotal * 0.15).toFixed(2));
+      appliedPromoTitle = 'Welcome Coupon 15% Off';
+    }
+  }
+
+  // Automatic Buy 2 Get 1 / BOGO / Holiday promo evaluation if no manual coupon applied
+  if (discount === 0) {
+    const prodCategoryMap = new Map<string, string>();
+    for (const ci of computedItems) {
+      const prow = db.prepare('SELECT category FROM products WHERE id = ?').get(ci.productId) as { category: string } | undefined;
+      if (prow) prodCategoryMap.set(ci.productId, prow.category);
+    }
+
+    for (const p of activePromos) {
+      const pType = String(p.type);
+      const targetCat = String(p.target_category || '').trim().toLowerCase();
+      if (pType === 'buy2get1' || pType === 'bogo') {
+        const unitPrices: number[] = [];
+        for (const ci of computedItems) {
+          const itemCat = (prodCategoryMap.get(ci.productId) || '').toLowerCase();
+          if (!targetCat || itemCat === targetCat) {
+            for (let q = 0; q < ci.quantity; q++) {
+              unitPrices.push(ci.price);
+            }
+          }
+        }
+        unitPrices.sort((a, b) => a - b);
+        const groupSize = pType === 'buy2get1' ? 3 : 2;
+        const freeCount = Math.floor(unitPrices.length / groupSize);
+        if (freeCount > 0) {
+          const pctOff = pType === 'buy2get1' ? 100 : Math.min(100, Number(p.discount_pct || 100));
+          const candidateDisc = Number(
+            (unitPrices.slice(0, freeCount).reduce((s, v) => s + v, 0) * (pctOff / 100)).toFixed(2)
+          );
+          if (candidateDisc > discount) {
+            discount = candidateDisc;
+            appliedPromoTitle = String(p.title);
+          }
+        }
+      } else if ((pType === 'holiday' || pType === 'limited_time' || pType === 'discount_pct') && !String(p.code || '').trim()) {
+        const minOrder = Number(p.min_order_amount || 0);
+        if (subtotal >= minOrder && Number(p.discount_pct) > 0) {
+          const candidateDisc = Number(((subtotal * Number(p.discount_pct)) / 100).toFixed(2));
+          if (candidateDisc > discount) {
+            discount = candidateDisc;
+            appliedPromoTitle = String(p.title);
+          }
+        }
+      }
+    }
+  }
 
   if (params.user) {
     const vipTier = params.user.vip_tier;
     const vipPct = vipTier === 'Platinum' ? 0.15 : vipTier === 'Gold' ? 0.1 : vipTier === 'Silver' ? 0.05 : 0;
-    if (vipPct > 0 && discount === 0) {
-      discount = Number((subtotal * vipPct).toFixed(2));
+    if (vipPct > 0) {
+      const vipDisc = Number((subtotal * vipPct).toFixed(2));
+      if (vipDisc > discount) {
+        discount = vipDisc;
+        appliedPromoTitle = `${vipTier} VIP Discount`;
+      }
     }
   }
 
@@ -518,6 +613,7 @@ export function computeCheckoutQuote(
       platformShareTotal,
       affiliateCommissionTotal,
       affiliateOwner: affiliateOwner || null,
+      appliedPromoTitle,
       appliedCharges,
     },
   };
@@ -708,6 +804,67 @@ export function getPublicMarketplaceBundle(db: DatabaseSync) {
     createdAt: String(b.created_at),
   }));
 
+  const categories = (
+    db.prepare('SELECT * FROM categories WHERE is_active = 1 ORDER BY sort_order ASC, name ASC').all() as Array<
+      Record<string, unknown>
+    >
+  ).map((cat) => ({
+    id: String(cat.id),
+    name: String(cat.name),
+    slug: String(cat.slug),
+    parentId: cat.parent_id ? String(cat.parent_id) : null,
+    imageUrl: String(cat.image_url || ''),
+    description: String(cat.description || ''),
+    sortOrder: Number(cat.sort_order || 0),
+    isActive: Boolean(cat.is_active),
+    createdAt: String(cat.created_at),
+  }));
+
+  const promotions = (
+    db
+      .prepare(
+        `SELECT * FROM promotions
+         WHERE is_active = 1 AND start_at <= ? AND end_at >= ?
+         ORDER BY created_at DESC`
+      )
+      .all(nowIso, nowIso) as Array<Record<string, unknown>>
+  ).map((p) => ({
+    id: String(p.id),
+    title: String(p.title),
+    subtitle: String(p.subtitle || ''),
+    type: String(p.type),
+    code: String(p.code || ''),
+    discountPct: Number(p.discount_pct || 0),
+    discountAmount: Number(p.discount_amount || 0),
+    minOrderAmount: Number(p.min_order_amount || 0),
+    targetCategory: String(p.target_category || ''),
+    targetProductIds: (() => {
+      try {
+        return JSON.parse(String(p.target_product_ids_json || '[]')) as string[];
+      } catch {
+        return [];
+      }
+    })(),
+    bannerImageUrl: String(p.banner_image_url || ''),
+    startAt: String(p.start_at),
+    endAt: String(p.end_at),
+    usageLimit: Number(p.usage_limit || 0),
+    usageCount: Number(p.usage_count || 0),
+    isActive: Boolean(p.is_active),
+    createdAt: String(p.created_at),
+  }));
+
+  const homepageSections = (
+    db.prepare('SELECT * FROM homepage_sections ORDER BY sort_order ASC').all() as Array<Record<string, unknown>>
+  ).map((h) => ({
+    sectionKey: String(h.section_key),
+    title: String(h.title),
+    subtitle: String(h.subtitle || ''),
+    isEnabled: Boolean(h.is_enabled),
+    sortOrder: Number(h.sort_order || 0),
+    badgeText: String(h.badge_text || ''),
+  }));
+
   return {
     charges,
     deliveryZones,
@@ -715,6 +872,9 @@ export function getPublicMarketplaceBundle(db: DatabaseSync) {
     flashAnnouncements,
     adBanners,
     marketingIntegrations: getSafeMarketingIntegrations(db),
+    categories,
+    promotions,
+    homepageSections,
   };
 }
 
@@ -787,6 +947,7 @@ export function registerMarketplaceAndRevenueRoutes(params: {
       discount: quote.discount,
       total: quote.total,
       estimatedProcessorFee: quote.estimatedProcessorFee,
+      appliedPromoTitle: quote.appliedPromoTitle,
       appliedCharges: quote.appliedCharges,
     });
   });
@@ -830,7 +991,7 @@ export function registerMarketplaceAndRevenueRoutes(params: {
       req.isAdminSession ||
       String(sub.seller_id) === user.id ||
       (user.role === 'delivery_agent' &&
-        ['Dispatched', 'In Transit', 'Out for Delivery', 'Delivered'].includes(nextStatus));
+        ['Shipped', 'Dispatched', 'In Transit', 'Arrived at Local Facility', 'Out for Delivery', 'Delivered', 'Completed'].includes(nextStatus));
     if (!isAllowed) {
       res.status(403).json({ error: 'Not authorized to manage this suborder.' });
       return;
@@ -852,8 +1013,21 @@ export function registerMarketplaceAndRevenueRoutes(params: {
           | undefined)
       : undefined;
 
-    // Issue tracking code ONLY upon Accepted Orders or confirmation for fulfillment
-    const generatesTracking = ['Accepted Orders', 'Processing', 'Ready for Dispatch', 'Dispatched', 'In Transit', 'Out for Delivery', 'Delivered'].includes(nextStatus);
+    // Issue tracking code upon confirmation/processing or any active shipping milestone
+    const generatesTracking = [
+      'Payment Confirmed',
+      'Accepted Orders',
+      'Processing',
+      'Preparing for Dispatch',
+      'Ready for Dispatch',
+      'Shipped',
+      'Dispatched',
+      'In Transit',
+      'Arrived at Local Facility',
+      'Out for Delivery',
+      'Delivered',
+      'Completed',
+    ].includes(nextStatus);
 
     if (generatesTracking && !trackingCode) {
       trackingCode = generateUniqueTrackingCode(db);
@@ -922,10 +1096,11 @@ export function registerMarketplaceAndRevenueRoutes(params: {
       shipment = db.prepare('SELECT * FROM shipments WHERE id = ?').get(shipmentId) as Record<string, unknown>;
     }
 
-    // Handle Rejected / Cancelled -> restore stock & refund Paystack if paid
+    // Handle Rejected / Cancelled / Refunded -> restore stock & refund Paystack if paid
     let refundMessage = '';
-    const wasTerminated = ['Rejected Orders', 'Cancelled', 'Returned'].includes(String(sub.status));
-    const isNowRejectedOrCancelled = nextStatus === 'Rejected Orders' || nextStatus === 'Cancelled';
+    const wasTerminated = ['Rejected Orders', 'Cancelled', 'Returned', 'Refunded'].includes(String(sub.status));
+    const isNowRejectedOrCancelled =
+      nextStatus === 'Rejected Orders' || nextStatus === 'Cancelled' || nextStatus === 'Refunded';
 
     if (isNowRejectedOrCancelled && !wasTerminated) {
       try {
@@ -949,7 +1124,7 @@ export function registerMarketplaceAndRevenueRoutes(params: {
         const refundAmt = Number((Number(sub.subtotal) + Number(sub.delivery_fee || 0)).toFixed(2));
         const refRes = await refundPaystackPayment(String(order.payment_reference), refundAmt);
         if (refRes.refunded) {
-          refundMessage = `Automated Paystack refund initiated for $${refundAmt.toFixed(2)}.`;
+          refundMessage = `Automated Paystack refund initiated for ₦${refundAmt.toFixed(2)}.`;
           db.prepare("UPDATE orders SET payment_status = 'refunded' WHERE id = ?").run(String(order.id));
         } else {
           refundMessage = `Order marked for refund review (${refRes.error || 'Paystack refund pending'}).`;
@@ -968,24 +1143,34 @@ export function registerMarketplaceAndRevenueRoutes(params: {
 
     // Record shipment tracking step
     if (shipment) {
-      const gpsActiveVal = nextStatus === 'Delivered' ? 0 : Number(shipment.gps_active || 0);
+      const isDone = nextStatus === 'Delivered' || nextStatus === 'Completed';
+      const gpsActiveVal = isDone || nextStatus === 'Cancelled' ? 0 : Number(shipment.gps_active || 0);
       db.prepare(
         `UPDATE shipments
-         SET status = ?, gps_active = ?, delivered_at = CASE WHEN ? = 'Delivered' THEN ? ELSE delivered_at END, updated_at = ?
+         SET status = ?, gps_active = ?, delivered_at = CASE WHEN ? IN ('Delivered', 'Completed') THEN ? ELSE delivered_at END, updated_at = ?
          WHERE id = ?`
       ).run(nextStatus, gpsActiveVal, nextStatus, now, now, String(shipment.id));
 
       const stepMap: Record<string, { key: string; label: string }> = {
+        'Order Received': { key: 'order_received', label: 'Order Received' },
+        'Payment Pending': { key: 'payment_pending', label: 'Payment Pending' },
+        'Payment Confirmed': { key: 'payment_confirmed', label: 'Payment Confirmed' },
         'Accepted Orders': { key: 'order_accepted', label: 'Order Accepted' },
         Processing: { key: 'processing', label: 'Processing & Packed' },
+        'Preparing for Dispatch': { key: 'preparing_dispatch', label: 'Preparing for Dispatch' },
         'Ready for Dispatch': { key: 'ready_for_dispatch', label: 'Ready for Dispatch' },
-        Dispatched: { key: 'dispatched', label: 'Dispatched' },
+        Shipped: { key: 'shipped', label: 'Shipped' },
+        Dispatched: { key: 'dispatched', label: 'Dispatched from Hub' },
         'In Transit': { key: 'in_transit', label: 'In Transit' },
+        'Arrived at Local Facility': { key: 'arrived_local_facility', label: 'Arrived at Local Facility' },
         'Out for Delivery': { key: 'out_for_delivery', label: 'Out for Delivery' },
         Delivered: { key: 'delivered', label: 'Delivered' },
+        Completed: { key: 'completed', label: 'Completed' },
         'Rejected Orders': { key: 'rejected', label: 'Order Rejected by Seller' },
         Cancelled: { key: 'cancelled', label: 'Order Cancelled' },
         Returned: { key: 'returned', label: 'Package Returned' },
+        'Refund Requested': { key: 'refund_requested', label: 'Refund Requested' },
+        Refunded: { key: 'refunded', label: 'Refunded' },
       };
       const stepInfo = stepMap[nextStatus] || { key: nextStatus.toLowerCase().replace(/\s+/g, '_'), label: nextStatus };
 
@@ -1010,19 +1195,25 @@ export function registerMarketplaceAndRevenueRoutes(params: {
     const siblingSubs = db
       .prepare('SELECT status FROM seller_suborders WHERE order_id = ?')
       .all(String(order.id)) as Array<{ status: string }>;
-    const activeSubs = siblingSubs.filter((s) => s.status !== 'Rejected Orders' && s.status !== 'Cancelled');
+    const activeSubs = siblingSubs.filter(
+      (s) => s.status !== 'Rejected Orders' && s.status !== 'Cancelled' && s.status !== 'Refunded'
+    );
     if (activeSubs.length === 0) {
       db.prepare("UPDATE orders SET status = 'Cancelled' WHERE id = ?").run(String(order.id));
-    } else if (activeSubs.every((s) => s.status === 'Delivered')) {
+    } else if (activeSubs.every((s) => s.status === 'Delivered' || s.status === 'Completed')) {
       db.prepare("UPDATE orders SET status = 'Delivered & Paid', payment_status = 'paid' WHERE id = ?").run(
         String(order.id)
       );
-    } else if (activeSubs.some((s) => ['Dispatched', 'In Transit', 'Out for Delivery'].includes(s.status))) {
+    } else if (
+      activeSubs.some((s) =>
+        ['Shipped', 'Dispatched', 'In Transit', 'Arrived at Local Facility', 'Out for Delivery'].includes(s.status)
+      )
+    ) {
       db.prepare("UPDATE orders SET status = 'Out for Delivery (Kogi)' WHERE id = ?").run(String(order.id));
     }
 
-    // On Delivered: make pending affiliate commissions available for withdrawal
-    if (nextStatus === 'Delivered') {
+    // On Delivered / Completed: make pending affiliate commissions available for withdrawal
+    if (nextStatus === 'Delivered' || nextStatus === 'Completed') {
       db.prepare(
         "UPDATE affiliate_commissions SET status = 'available', approved_at = COALESCE(approved_at, ?) WHERE suborder_id = ? AND status = 'pending'"
       ).run(now, subId);
@@ -1172,7 +1363,19 @@ export function registerMarketplaceAndRevenueRoutes(params: {
       }
     }
 
+    const parentOrder = db
+      .prepare('SELECT payment_status, payment_method, invoice_number FROM orders WHERE id = ?')
+      .get(String(shipment.order_id)) as Record<string, unknown> | undefined;
+
     res.json({
+      trackingCode: String(shipment.tracking_code),
+      parentOrderId: String(shipment.order_id),
+      sellerName: sub ? String(sub.seller_name) : 'Mega Store Vendor',
+      kogiZone: String(shipment.kogi_zone),
+      shippingAddress: isAuthorizedPrivate ? String(shipment.shipping_address) : `${String(shipment.kogi_zone)} (Sign in for full street address)`,
+      status: String(shipment.status),
+      paymentStatus: parentOrder ? String(parentOrder.payment_status) : 'pending',
+      estimatedDelivery: shipment.estimated_delivery_at ? String(shipment.estimated_delivery_at) : undefined,
       shipment: {
         id: String(shipment.id),
         orderId: String(shipment.order_id),
@@ -1183,9 +1386,13 @@ export function registerMarketplaceAndRevenueRoutes(params: {
         kogiZone: String(shipment.kogi_zone),
         shippingAddress: isAuthorizedPrivate ? String(shipment.shipping_address) : `${String(shipment.kogi_zone)} (Sign in for full street address)`,
         status: String(shipment.status),
+        carrierName: String(shipment.courier_name),
         courierName: String(shipment.courier_name),
         courierPhone: isAuthorizedPrivate ? String(shipment.courier_phone) : 'Protected (Sign in as buyer)',
         gpsActive: Boolean(shipment.gps_active),
+        liveGpsEnabled: Boolean(shipment.gps_active),
+        liveLat: latestGps ? (latestGps.latitude as number) : undefined,
+        liveLng: latestGps ? (latestGps.longitude as number) : undefined,
         estimatedDeliveryAt: shipment.estimated_delivery_at ? String(shipment.estimated_delivery_at) : undefined,
         deliveredAt: shipment.delivered_at ? String(shipment.delivered_at) : undefined,
         createdAt: String(shipment.created_at),
@@ -1668,7 +1875,7 @@ export function registerMarketplaceAndRevenueRoutes(params: {
 
     const maxEligible = Math.max(availableComm, Number(user.affiliate_earnings || 0));
     if (amount <= 0 || amount > maxEligible) {
-      res.status(400).json({ error: `Requested amount exceeds available affiliate commission balance ($${maxEligible.toFixed(2)}).` });
+      res.status(400).json({ error: `Requested amount exceeds available affiliate commission balance (₦${maxEligible.toFixed(2)}).` });
       return;
     }
     if (!bankDetails && (!accountNumber || !accountName)) {
@@ -1698,7 +1905,7 @@ export function registerMarketplaceAndRevenueRoutes(params: {
       userId: 'owner',
       roleScope: 'admin',
       title: 'Affiliate Payout Request',
-      message: `${user.full_name} requested $${amount.toFixed(2)} affiliate commission payout.`,
+      message: `${user.full_name} requested ₦${amount.toFixed(2)} affiliate commission payout.`,
       type: 'info',
       relatedId: id,
     });
@@ -1903,7 +2110,7 @@ export function registerMarketplaceAndRevenueRoutes(params: {
       userId: String(wd.seller_id),
       roleScope: String(wd.payout_type || 'seller'),
       title: 'Payout Sent!',
-      message: `Your $${Number(wd.amount).toFixed(2)} payout has been completed (${method.toUpperCase()} · Ref: ${transferRef}).`,
+      message: `Your ₦${Number(wd.amount).toFixed(2)} payout has been completed (${method.toUpperCase()} · Ref: ${transferRef}).`,
       type: 'success',
     });
 
@@ -1933,7 +2140,7 @@ export function registerMarketplaceAndRevenueRoutes(params: {
         c.enabled ? 1 : 0,
         c.mode === 'fixed' ? 'fixed' : 'percent',
         Math.max(0, Number(c.amount) || 0),
-        sanitizeText(c.currency, 8) || 'USD',
+        sanitizeText(c.currency, 8) || 'NGN',
         Math.max(0, Number(c.minAmount) || 0),
         Math.max(0, Number(c.maxAmount) || 0),
         sanitizeText(c.appliesWhen, 60) || 'always',
@@ -2035,7 +2242,7 @@ export function registerMarketplaceAndRevenueRoutes(params: {
 
     if (format === 'csv') {
       const csvRows = [
-        ['Category', 'Record ID', 'User / Customer', 'Amount (USD)', 'Status', 'Gateway', 'Date'].join(','),
+        ['Category', 'Record ID', 'User / Customer', 'Amount (NGN)', 'Status', 'Gateway', 'Date'].join(','),
         ...orders.map((o) =>
           [
             'Order',
@@ -2070,18 +2277,23 @@ export function registerMarketplaceAndRevenueRoutes(params: {
       summary: {
         grossSales,
         platformTotalRevenue,
+        totalPlatformRevenue: platformTotalRevenue,
         customerServiceFees,
         deliveryFees,
         sellerCommissionRevenue,
         affiliateMembershipRevenue,
         advertisingRevenue,
+        adRevenue: advertisingRevenue,
         processorFees,
+        paymentProcessorFees: processorFees,
         sellerEarningsNet,
+        sellerNetEarnings: sellerEarningsNet,
         affiliateCommissionsTotal,
         affiliatePayoutsPaid,
       },
       chargeBreakdown,
       paymentRecords: txns.slice(0, 80),
+      records: txns.slice(0, 80),
     });
   });
 
@@ -2478,5 +2690,932 @@ export function registerMarketplaceAndRevenueRoutes(params: {
     const optOut = req.body.emailOptOut ? 1 : 0;
     db.prepare('UPDATE users SET email_opt_out = ? WHERE id = ?').run(optOut, req.authUser!.id);
     res.json({ ok: true, emailOptOut: Boolean(optOut) });
+  });
+
+  // ── 11. Product Search, Filter, Sort & Pagination ─────────────────────────
+  app.get('/api/products', (req: Request, res: Response) => {
+    const q = sanitizeText(req.query.q, 100).toLowerCase();
+    const category = sanitizeText(req.query.category, 60).toLowerCase();
+    const subcategory = sanitizeText(req.query.subcategory, 60).toLowerCase();
+    const brand = sanitizeText(req.query.brand, 60).toLowerCase();
+    const minPrice = req.query.minPrice != null ? Number(req.query.minPrice) : null;
+    const maxPrice = req.query.maxPrice != null ? Number(req.query.maxPrice) : null;
+    const minRating = req.query.minRating != null ? Number(req.query.minRating) : null;
+    const sort = sanitizeText(req.query.sort, 30) || 'featured';
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(60, Math.max(1, Number(req.query.limit) || 24));
+
+    let rows = db
+      .prepare(
+        `SELECT p.*, COALESCE(u.seller_verified, 0) as seller_verified
+         FROM products p LEFT JOIN users u ON u.id = p.seller_id`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    rows = rows.filter((r) => {
+      if (q) {
+        const hay = `${String(r.name)} ${String(r.brand)} ${String(r.category)} ${String(r.description)} ${String(r.sku || '')} ${String(r.tags_json || '')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (category && category !== 'all') {
+        if (!String(r.category).toLowerCase().includes(category) && !(r.subcategory && String(r.subcategory).toLowerCase().includes(category))) {
+          return false;
+        }
+      }
+      if (subcategory && String(r.subcategory || '').toLowerCase() !== subcategory) return false;
+      if (brand && String(r.brand).toLowerCase() !== brand) return false;
+      const p = Number(r.price);
+      if (minPrice != null && Number.isFinite(minPrice) && p < minPrice) return false;
+      if (maxPrice != null && Number.isFinite(maxPrice) && p > maxPrice) return false;
+      if (minRating != null && Number.isFinite(minRating) && Number(r.rating) < minRating) return false;
+      return true;
+    });
+
+    rows.sort((a, b) => {
+      if (sort === 'price_asc') return Number(a.price) - Number(b.price);
+      if (sort === 'price_desc') return Number(b.price) - Number(a.price);
+      if (sort === 'rating') return Number(b.rating) - Number(a.rating);
+      if (sort === 'best_selling') return Number(b.sales_count || 0) - Number(a.sales_count || 0);
+      if (sort === 'newest') return String(b.created_at).localeCompare(String(a.created_at));
+      return Number(b.is_sponsored || 0) - Number(a.is_sponsored || 0) || Number(b.sales_count || 0) - Number(a.sales_count || 0);
+    });
+
+    const total = rows.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const sliced = rows.slice((page - 1) * limit, page * limit);
+    res.json({
+      items: sliced,
+      total,
+      page,
+      limit,
+      totalPages,
+    });
+  });
+
+  // ── 12. Categories Management (Unlimited + Reorder + Image Upload) ──────
+  app.get('/api/categories', (req: Request, res: Response) => {
+    const includeInactive = req.query.all === '1';
+    const rows = (
+      db
+        .prepare(
+          includeInactive
+            ? 'SELECT * FROM categories ORDER BY sort_order ASC, name ASC'
+            : 'SELECT * FROM categories WHERE is_active = 1 ORDER BY sort_order ASC, name ASC'
+        )
+        .all() as Array<Record<string, unknown>>
+    ).map((c) => ({
+      id: String(c.id),
+      name: String(c.name),
+      slug: String(c.slug),
+      parentId: c.parent_id ? String(c.parent_id) : null,
+      imageUrl: String(c.image_url || ''),
+      description: String(c.description || ''),
+      sortOrder: Number(c.sort_order || 0),
+      isActive: Boolean(c.is_active),
+      createdAt: String(c.created_at),
+    }));
+    res.json({ categories: rows });
+  });
+
+  app.post('/api/admin/categories', requireAdmin, (req: AuthedReq, res: Response) => {
+    const name = sanitizeText(req.body.name, 80);
+    if (!name) {
+      res.status(400).json({ error: 'Category name is required.' });
+      return;
+    }
+    const slugBase = (sanitizeText(req.body.slug, 80) || name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const slug = `${slugBase || 'cat'}-${Math.floor(10 + Math.random() * 89)}`;
+    const parentId = req.body.parentId ? sanitizeText(req.body.parentId, 80) : null;
+    let imageUrl = sanitizeText(req.body.imageUrl, 300);
+    if (typeof req.body.imageDataUrl === 'string' && req.body.imageDataUrl.startsWith('data:')) {
+      const check = validateSafeUploadDataUrl(req.body.imageDataUrl, 2_000_000);
+      if (!check.ok) {
+        res.status(400).json({ error: check.error || 'Invalid category image.' });
+        return;
+      }
+      imageUrl = req.body.imageDataUrl;
+    }
+    const id = `cat-${Date.now()}`;
+    const now = new Date().toISOString();
+    const maxOrderRow = db.prepare('SELECT COALESCE(MAX(sort_order), 0) as m FROM categories').get() as { m: number };
+    const sortOrder = req.body.sortOrder != null ? Number(req.body.sortOrder) : maxOrderRow.m + 1;
+
+    db.prepare(
+      `INSERT INTO categories (id, name, slug, parent_id, image_url, description, sort_order, is_active, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      name,
+      slug,
+      parentId,
+      imageUrl,
+      sanitizeText(req.body.description, 300),
+      sortOrder,
+      req.body.isActive !== false ? 1 : 0,
+      now
+    );
+    logAudit('owner', 'owner@megastore.com', 'category_create', `Created category ${name}`);
+    res.status(201).json({ ok: true, id });
+  });
+
+  app.put('/api/admin/categories/:id', requireAdmin, (req: AuthedReq, res: Response) => {
+    const id = sanitizeText(req.params.id, 80);
+    const existing = db.prepare('SELECT * FROM categories WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Category not found.' });
+      return;
+    }
+    let imageUrl = req.body.imageUrl !== undefined ? sanitizeText(req.body.imageUrl, 300) : String(existing.image_url || '');
+    if (typeof req.body.imageDataUrl === 'string' && req.body.imageDataUrl.startsWith('data:')) {
+      const check = validateSafeUploadDataUrl(req.body.imageDataUrl, 2_000_000);
+      if (!check.ok) {
+        res.status(400).json({ error: check.error || 'Invalid category image.' });
+        return;
+      }
+      imageUrl = req.body.imageDataUrl;
+    }
+
+    db.prepare(
+      `UPDATE categories SET name = ?, parent_id = ?, image_url = ?, description = ?, sort_order = ?, is_active = ? WHERE id = ?`
+    ).run(
+      sanitizeText(req.body.name, 80) || String(existing.name),
+      req.body.parentId !== undefined ? (req.body.parentId ? sanitizeText(req.body.parentId, 80) : null) : (existing.parent_id ? String(existing.parent_id) : null),
+      imageUrl,
+      req.body.description !== undefined ? sanitizeText(req.body.description, 300) : String(existing.description || ''),
+      req.body.sortOrder != null ? Number(req.body.sortOrder) : Number(existing.sort_order),
+      req.body.isActive !== undefined ? (req.body.isActive ? 1 : 0) : Number(existing.is_active),
+      id
+    );
+    res.json({ ok: true });
+  });
+
+  app.post('/api/admin/categories/reorder', requireAdmin, (req: AuthedReq, res: Response) => {
+    const orderedIds = Array.isArray(req.body.orderedIds) ? req.body.orderedIds : [];
+    const upd = db.prepare('UPDATE categories SET sort_order = ? WHERE id = ?');
+    orderedIds.forEach((cid: unknown, idx: number) => {
+      upd.run(idx + 1, sanitizeText(cid, 80));
+    });
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/admin/categories/:id', requireAdmin, (req: AuthedReq, res: Response) => {
+    db.prepare('DELETE FROM categories WHERE id = ?').run(sanitizeText(req.params.id, 80));
+    res.json({ ok: true });
+  });
+
+  // ── 13. Promotions, Flash Sales, BOGO, Buy 2 Get 1 & Coupons ────────────
+  app.get('/api/promotions/active', (_req: Request, res: Response) => {
+    const nowIso = new Date().toISOString();
+    const rows = db
+      .prepare('SELECT * FROM promotions WHERE is_active = 1 AND start_at <= ? AND end_at >= ? ORDER BY created_at DESC')
+      .all(nowIso, nowIso) as Array<Record<string, unknown>>;
+    res.json({
+      promotions: rows.map((p) => ({
+        id: String(p.id),
+        title: String(p.title),
+        subtitle: String(p.subtitle || ''),
+        type: String(p.type),
+        code: String(p.code || ''),
+        discountPct: Number(p.discount_pct || 0),
+        discountAmount: Number(p.discount_amount || 0),
+        minOrderAmount: Number(p.min_order_amount || 0),
+        targetCategory: String(p.target_category || ''),
+        startAt: String(p.start_at),
+        endAt: String(p.end_at),
+        usageLimit: Number(p.usage_limit || 0),
+        usageCount: Number(p.usage_count || 0),
+        isActive: Boolean(p.is_active),
+      })),
+    });
+  });
+
+  app.get('/api/admin/promotions', requireAdmin, (_req: AuthedReq, res: Response) => {
+    const rows = db.prepare('SELECT * FROM promotions ORDER BY created_at DESC').all() as Array<Record<string, unknown>>;
+    res.json({
+      promotions: rows.map((p) => ({
+        id: String(p.id),
+        title: String(p.title),
+        subtitle: String(p.subtitle || ''),
+        type: String(p.type),
+        code: String(p.code || ''),
+        discountPct: Number(p.discount_pct || 0),
+        discountAmount: Number(p.discount_amount || 0),
+        minOrderAmount: Number(p.min_order_amount || 0),
+        targetCategory: String(p.target_category || ''),
+        startAt: String(p.start_at),
+        endAt: String(p.end_at),
+        usageLimit: Number(p.usage_limit || 0),
+        usageCount: Number(p.usage_count || 0),
+        isActive: Boolean(p.is_active),
+        createdAt: String(p.created_at),
+      })),
+    });
+  });
+
+  app.post('/api/admin/promotions', requireAdmin, (req: AuthedReq, res: Response) => {
+    const title = sanitizeText(req.body.title, 120);
+    const type = sanitizeText(req.body.type, 40) || 'discount_pct';
+    if (!title) {
+      res.status(400).json({ error: 'Promotion title is required.' });
+      return;
+    }
+    const id = `promo-${Date.now()}`;
+    const now = new Date().toISOString();
+    const startAt = sanitizeText(req.body.startAt, 60) || now;
+    const endAt = sanitizeText(req.body.endAt, 60) || new Date(Date.now() + 14 * 86400000).toISOString();
+
+    db.prepare(
+      `INSERT INTO promotions (
+        id, title, subtitle, type, code, discount_pct, discount_amount, min_order_amount,
+        target_category, target_product_ids_json, banner_image_url, start_at, end_at, usage_limit, is_active, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      title,
+      sanitizeText(req.body.subtitle, 220),
+      type,
+      sanitizeText(req.body.code, 30).toUpperCase(),
+      Math.max(0, Number(req.body.discountPct) || 0),
+      Math.max(0, Number(req.body.discountAmount) || 0),
+      Math.max(0, Number(req.body.minOrderAmount) || 0),
+      sanitizeText(req.body.targetCategory, 80),
+      JSON.stringify(Array.isArray(req.body.targetProductIds) ? req.body.targetProductIds : []),
+      sanitizeText(req.body.bannerImageUrl, 300),
+      startAt,
+      endAt,
+      Math.max(0, Number(req.body.usageLimit) || 0),
+      req.body.isActive !== false ? 1 : 0,
+      now
+    );
+    logAudit('owner', 'owner@megastore.com', 'promotion_create', `Created promotion ${title} (${type})`);
+    res.status(201).json({ ok: true, id });
+  });
+
+  app.put('/api/admin/promotions/:id', requireAdmin, (req: AuthedReq, res: Response) => {
+    const id = sanitizeText(req.params.id, 80);
+    const existing = db.prepare('SELECT * FROM promotions WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Promotion not found.' });
+      return;
+    }
+    db.prepare(
+      `UPDATE promotions SET title = ?, subtitle = ?, type = ?, code = ?, discount_pct = ?, discount_amount = ?,
+       min_order_amount = ?, target_category = ?, start_at = ?, end_at = ?, usage_limit = ?, is_active = ? WHERE id = ?`
+    ).run(
+      sanitizeText(req.body.title, 120) || String(existing.title),
+      req.body.subtitle !== undefined ? sanitizeText(req.body.subtitle, 220) : String(existing.subtitle || ''),
+      sanitizeText(req.body.type, 40) || String(existing.type),
+      req.body.code !== undefined ? sanitizeText(req.body.code, 30).toUpperCase() : String(existing.code || ''),
+      req.body.discountPct != null ? Math.max(0, Number(req.body.discountPct)) : Number(existing.discount_pct),
+      req.body.discountAmount != null ? Math.max(0, Number(req.body.discountAmount)) : Number(existing.discount_amount),
+      req.body.minOrderAmount != null ? Math.max(0, Number(req.body.minOrderAmount)) : Number(existing.min_order_amount),
+      req.body.targetCategory !== undefined ? sanitizeText(req.body.targetCategory, 80) : String(existing.target_category || ''),
+      sanitizeText(req.body.startAt, 60) || String(existing.start_at),
+      sanitizeText(req.body.endAt, 60) || String(existing.end_at),
+      req.body.usageLimit != null ? Math.max(0, Number(req.body.usageLimit)) : Number(existing.usage_limit),
+      req.body.isActive !== undefined ? (req.body.isActive ? 1 : 0) : Number(existing.is_active),
+      id
+    );
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/admin/promotions/:id', requireAdmin, (req: AuthedReq, res: Response) => {
+    db.prepare('DELETE FROM promotions WHERE id = ?').run(sanitizeText(req.params.id, 80));
+    res.json({ ok: true });
+  });
+
+  app.post('/api/coupons/validate', (req: AuthedReq, res: Response) => {
+    const code = sanitizeText(req.body.code, 30).toUpperCase();
+    const subtotal = Math.max(0, Number(req.body.subtotal) || 0);
+    if (!code) {
+      res.status(400).json({ valid: false, error: 'Enter a promo or coupon code.' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const promo = db
+      .prepare('SELECT * FROM promotions WHERE UPPER(code) = ? AND is_active = 1 AND start_at <= ? AND end_at >= ?')
+      .get(code, nowIso, nowIso) as Record<string, unknown> | undefined;
+
+    if (!promo) {
+      if (code === 'ALEX15') {
+        res.json({ valid: true, code: 'ALEX15', title: 'Welcome Coupon 15% Off', discountPct: 15, minOrderAmount: 100 });
+        return;
+      }
+      res.status(404).json({ valid: false, error: 'Coupon code is invalid or expired.' });
+      return;
+    }
+    if (Number(promo.usage_limit) > 0 && Number(promo.usage_count) >= Number(promo.usage_limit)) {
+      res.status(400).json({ valid: false, error: 'Coupon usage limit reached.' });
+      return;
+    }
+    if (subtotal > 0 && subtotal < Number(promo.min_order_amount || 0)) {
+      res.status(400).json({ valid: false, error: `Minimum order of ₦${Number(promo.min_order_amount).toLocaleString()} required for ${code}.` });
+      return;
+    }
+    res.json({
+      valid: true,
+      code: String(promo.code),
+      title: String(promo.title),
+      discountPct: Number(promo.discount_pct || 0),
+      discountAmount: Number(promo.discount_amount || 0),
+      minOrderAmount: Number(promo.min_order_amount || 0),
+    });
+  });
+
+  // ── 14. Homepage Section Configuration CMS ──────────────────────────────
+  app.get('/api/homepage-sections', (_req: Request, res: Response) => {
+    const rows = db.prepare('SELECT * FROM homepage_sections ORDER BY sort_order ASC').all() as Array<Record<string, unknown>>;
+    res.json({
+      sections: rows.map((h) => ({
+        sectionKey: String(h.section_key),
+        title: String(h.title),
+        subtitle: String(h.subtitle || ''),
+        isEnabled: Boolean(h.is_enabled),
+        sortOrder: Number(h.sort_order || 0),
+        badgeText: String(h.badge_text || ''),
+      })),
+    });
+  });
+
+  app.put('/api/admin/homepage-sections', requireAdmin, (req: AuthedReq, res: Response) => {
+    const sections = Array.isArray(req.body.sections) ? req.body.sections : [];
+    const upd = db.prepare(
+      `INSERT OR REPLACE INTO homepage_sections (section_key, title, subtitle, is_enabled, sort_order, badge_text)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    );
+    sections.forEach((s: Record<string, unknown>, idx: number) => {
+      const key = sanitizeText(s.sectionKey, 60);
+      if (!key) return;
+      upd.run(
+        key,
+        sanitizeText(s.title, 100) || key,
+        sanitizeText(s.subtitle, 200),
+        s.isEnabled !== false ? 1 : 0,
+        Number(s.sortOrder) || idx + 1,
+        sanitizeText(s.badgeText, 30)
+      );
+    });
+    logAudit('owner', 'owner@megastore.com', 'homepage_sections', 'Updated homepage storefront sections layout.');
+    res.json({ ok: true });
+  });
+
+  // ── 15. Bank Transfer Payment Verification & Admin Order Confirmation ───
+  app.post('/api/admin/orders/:id/verify-payment', requireAdmin, async (req: AuthedReq, res: Response) => {
+    const orderId = sanitizeText(req.params.id, 40);
+    const decision = req.body.decision === 'reject' ? 'reject' : 'approve';
+    const note = sanitizeText(req.body.note, 200);
+    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const adminActor = req.authUser?.email || 'owner@megastore.com';
+
+    if (decision === 'approve') {
+      db.prepare(
+        `UPDATE orders SET payment_status = 'paid', payment_verified = 1, bank_verified_at = ?, bank_verified_by = ? WHERE id = ?`
+      ).run(now, adminActor, orderId);
+
+      db.prepare(
+        `INSERT INTO transactions (id, user_id, order_id, type, amount, reference, gateway, status, created_at)
+         VALUES (?, ?, ?, 'order_payment', ?, ?, 'bank_transfer', 'success', ?)`
+      ).run(
+        `txn-bt-${Date.now()}`,
+        order.user_id ? String(order.user_id) : null,
+        orderId,
+        Number(order.total),
+        String(order.bank_transfer_ref || order.payment_reference || `BT-${orderId}`),
+        now
+      );
+    } else {
+      db.prepare(
+        `UPDATE orders SET payment_status = 'verification_failed', payment_verified = 0, bank_verified_at = ?, bank_verified_by = ? WHERE id = ?`
+      ).run(now, adminActor, orderId);
+    }
+
+    if (order.user_id) {
+      createUserNotification(db, getWs(), {
+        userId: String(order.user_id),
+        roleScope: 'customer',
+        title: decision === 'approve' ? `Payment Verified for #${orderId}` : `Payment Check Needed for #${orderId}`,
+        message:
+          decision === 'approve'
+            ? `Your transfer of ₦${Number(order.total).toLocaleString()} has been verified by Mega Store.`
+            : note || 'Bank transfer proof could not be verified. Contact customer support or re-check transfer reference.',
+        type: decision === 'approve' ? 'success' : 'warning',
+        linkTab: 'account-settings',
+        relatedId: orderId,
+      });
+    }
+
+    await dispatchTransactionalEmail(db, {
+      to: String(order.customer_email),
+      subject: decision === 'approve' ? `Payment Verified: Order #${orderId}` : `Payment Verification Notice: Order #${orderId}`,
+      template: 'bank_transfer_verification',
+      html: buildMegaStoreEmailHtml({
+        heading: decision === 'approve' ? `Payment Confirmed for Order #${orderId}` : `Transfer Verification Issue (#${orderId})`,
+        bodyLines: [
+          decision === 'approve'
+            ? `Your bank transfer of ₦${Number(order.total).toFixed(2)} has been verified by Mega Store Admin.`
+            : note || 'We could not confirm your bank transfer yet. Please verify your sender name & reference with support.',
+        ],
+      }),
+    });
+
+    logAudit('owner', adminActor, 'verify_payment', `Order #${orderId} -> ${decision} ${note}`);
+    res.json({ ok: true, paymentStatus: decision === 'approve' ? 'paid' : 'verification_failed', paymentVerified: decision === 'approve' });
+  });
+
+  app.post('/api/admin/orders/:id/confirm', requireAdmin, (req: AuthedReq, res: Response) => {
+    const orderId = sanitizeText(req.params.id, 40);
+    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const subs = db.prepare('SELECT * FROM seller_suborders WHERE order_id = ?').all(orderId) as Array<Record<string, unknown>>;
+    const generatedCodes: string[] = [];
+
+    for (const sub of subs) {
+      let code = sub.tracking_code ? String(sub.tracking_code) : '';
+      if (!code) {
+        code = generateUniqueTrackingCode(db);
+        const shpId = `shp-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+        const eta = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+        db.prepare(
+          `INSERT INTO shipments (id, order_id, suborder_id, tracking_code, seller_id, customer_user_id, customer_email, kogi_zone, shipping_address, status, courier_id, courier_name, courier_phone, gps_active, estimated_delivery_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Accepted Orders', ?, ?, '+234 805 771 2201', 0, ?, ?, ?)`
+        ).run(
+          shpId,
+          orderId,
+          String(sub.id),
+          code,
+          String(sub.seller_id),
+          order.user_id ? String(order.user_id) : null,
+          String(order.customer_email),
+          String(order.kogi_zone),
+          String(order.shipping_address),
+          order.delivery_agent_id ? String(order.delivery_agent_id) : 'agent-musa',
+          String(order.delivery_partner || 'Mega Store Express'),
+          eta,
+          now,
+          now
+        );
+        db.prepare(
+          `INSERT INTO tracking_events (id, shipment_id, tracking_code, step_key, step_label, location_text, note, actor_role, actor_name, created_at)
+           VALUES (?, ?, ?, 'order_accepted', 'Order Confirmed', ?, 'Order confirmed by Mega Store Admin & tracking issued', 'admin', 'Mega Store Admin', ?)`
+        ).run(`te-${Date.now()}-${Math.floor(Math.random() * 999)}`, shpId, code, String(order.kogi_zone), now);
+
+        db.prepare("UPDATE seller_suborders SET status = 'Accepted Orders', tracking_code = ?, updated_at = ? WHERE id = ?").run(
+          code,
+          now,
+          String(sub.id)
+        );
+      }
+      generatedCodes.push(code);
+    }
+
+    if (generatedCodes.length > 0 && !order.tracking_code) {
+      db.prepare('UPDATE orders SET tracking_code = ? WHERE id = ?').run(generatedCodes[0], orderId);
+    }
+
+    if (order.user_id) {
+      createUserNotification(db, getWs(), {
+        userId: String(order.user_id),
+        roleScope: 'customer',
+        title: `Order #${orderId} Confirmed`,
+        message: generatedCodes[0]
+          ? `Your order is confirmed! Track live with code: ${generatedCodes[0]}`
+          : `Your order #${orderId} has been confirmed for processing.`,
+        type: 'success',
+        linkTab: 'track-order',
+        relatedId: generatedCodes[0] || orderId,
+      });
+    }
+
+    logAudit('owner', req.authUser?.email || 'owner@megastore.com', 'order_confirm', `Confirmed order #${orderId}`);
+    res.json({ ok: true, trackingCode: generatedCodes[0] || order.tracking_code });
+  });
+
+  app.get('/api/orders/:id/invoice', (req: AuthedReq, res: Response) => {
+    const orderId = sanitizeText(req.params.id, 40);
+    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
+    if (!order) {
+      res.status(404).json({ error: 'Order invoice not found.' });
+      return;
+    }
+    const items = db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(orderId) as Array<Record<string, unknown>>;
+    const isAllowed =
+      Boolean(req.isAdminSession) ||
+      Boolean(
+        req.authUser &&
+          (req.authUser.id === order.user_id ||
+            req.authUser.email.toLowerCase() === String(order.customer_email).toLowerCase() ||
+            items.some((i) => String(i.seller_id) === req.authUser!.id))
+      );
+    // Also allow recently placed guest orders if invoice token matches or tracking matches
+    const trackingQuery = sanitizeText(req.query.tracking, 40);
+    if (!isAllowed && (!trackingQuery || trackingQuery !== String(order.tracking_code || ''))) {
+      res.status(403).json({ error: 'Sign in as the order buyer or admin to view this invoice.' });
+      return;
+    }
+
+    res.json({
+      invoiceNumber: String(order.invoice_number || `INV-${orderId}`),
+      orderId: String(order.id),
+      trackingCode: order.tracking_code ? String(order.tracking_code) : undefined,
+      customerName: String(order.customer_name),
+      customerEmail: String(order.customer_email),
+      customerPhone: String(order.customer_phone),
+      kogiZone: String(order.kogi_zone),
+      shippingAddress: String(order.shipping_address),
+      paymentMethod:
+        order.payment_method === 'paystack'
+          ? 'Paystack Card / Bank'
+          : order.payment_method === 'bank_transfer'
+            ? 'Bank Transfer (Admin Verification)'
+            : 'Pay on Delivery (Kogi State)',
+      paymentStatus: String(order.payment_status),
+      paymentVerified: Boolean(order.payment_verified),
+      subtotal: Number(order.subtotal),
+      deliveryFee: Number(order.delivery_fee),
+      customerServiceFee: Number(order.platform_service_fee || 0),
+      taxAmount: Number(order.tax_amount || 0),
+      discount: Number(order.discount || 0),
+      total: Number(order.total),
+      currency: 'NGN',
+      status: String(order.status),
+      createdAt: String(order.created_at),
+      items: items.map((i) => ({
+        productId: String(i.product_id),
+        name: String(i.name),
+        price: Number(i.price),
+        quantity: Number(i.quantity),
+        sellerName: String(i.seller_name),
+        lineTotal: Number((Number(i.price) * Number(i.quantity)).toFixed(2)),
+      })),
+    });
+  });
+
+  // ── 16. Customer Reviews Moderation & Pending Reviews ───────────────────
+  app.get('/api/admin/reviews', requireAdmin, (_req: AuthedReq, res: Response) => {
+    const rows = db
+      .prepare(
+        `SELECT r.*, p.name as product_name FROM reviews r LEFT JOIN products p ON p.id = r.product_id ORDER BY r.created_at DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+    res.json({
+      reviews: rows.map((r) => ({
+        id: String(r.id),
+        productId: String(r.product_id),
+        productName: r.product_name ? String(r.product_name) : 'Product',
+        userId: String(r.user_id),
+        userName: String(r.user_name),
+        rating: Number(r.rating),
+        comment: String(r.comment),
+        verifiedPurchase: Boolean(r.verified_purchase),
+        createdAt: String(r.created_at),
+      })),
+    });
+  });
+
+  app.delete('/api/admin/reviews/:id', requireAdmin, (req: AuthedReq, res: Response) => {
+    const revId = sanitizeText(req.params.id, 80);
+    const rev = db.prepare('SELECT product_id FROM reviews WHERE id = ?').get(revId) as { product_id: string } | undefined;
+    db.prepare('DELETE FROM reviews WHERE id = ?').run(revId);
+    if (rev) {
+      const stats = db.prepare('SELECT COUNT(*) as c, AVG(rating) as avg_r FROM reviews WHERE product_id = ?').get(rev.product_id) as {
+        c: number;
+        avg_r: number | null;
+      };
+      db.prepare('UPDATE products SET review_count = ?, rating = ? WHERE id = ?').run(
+        stats.c,
+        stats.avg_r ? Number(stats.avg_r.toFixed(1)) : 4.8,
+        rev.product_id
+      );
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/account/pending-reviews', requireUser, (req: AuthedReq, res: Response) => {
+    const user = req.authUser!;
+    const rows = db
+      .prepare(
+        `SELECT DISTINCT oi.product_id, oi.name, o.id as order_id, o.created_at as ordered_at, p.image_url
+         FROM orders o
+         JOIN order_items oi ON oi.order_id = o.id
+         LEFT JOIN products p ON p.id = oi.product_id
+         WHERE (o.user_id = ? OR LOWER(o.customer_email) = LOWER(?))
+           AND o.status = 'Delivered & Paid'
+           AND NOT EXISTS (
+             SELECT 1 FROM reviews r WHERE r.product_id = oi.product_id AND r.user_id = ?
+           )
+         ORDER BY o.created_at DESC`
+      )
+      .all(user.id, user.email, user.id) as Array<Record<string, unknown>>;
+    res.json({
+      pendingReviews: rows.map((r) => ({
+        productId: String(r.product_id),
+        productName: String(r.name),
+        orderId: String(r.order_id),
+        orderedAt: String(r.ordered_at),
+        imageUrl: r.image_url ? String(r.image_url) : '',
+      })),
+    });
+  });
+
+  // ── 17. Support Tickets, Newsletter & Cookie Preferences ────────────────
+  app.get('/api/support-tickets', requireUser, (req: AuthedReq, res: Response) => {
+    const rows = req.isAdminSession
+      ? (db.prepare('SELECT * FROM support_tickets ORDER BY created_at DESC').all() as Array<Record<string, unknown>>)
+      : (db
+          .prepare('SELECT * FROM support_tickets WHERE user_id = ? OR LOWER(user_email) = LOWER(?) ORDER BY created_at DESC')
+          .all(req.authUser!.id, req.authUser!.email) as Array<Record<string, unknown>>);
+    res.json({
+      tickets: rows.map((t) => ({
+        id: String(t.id),
+        userId: t.user_id ? String(t.user_id) : undefined,
+        userName: String(t.user_name),
+        userEmail: String(t.user_email),
+        subject: String(t.subject),
+        category: String(t.category),
+        orderId: String(t.order_id || ''),
+        message: String(t.message),
+        adminReply: String(t.admin_reply || ''),
+        status: String(t.status),
+        createdAt: String(t.created_at),
+        updatedAt: String(t.updated_at),
+      })),
+    });
+  });
+
+  app.post('/api/support-tickets', (req: AuthedReq, res: Response) => {
+    const userName = sanitizeText(req.body.userName, 80) || req.authUser?.full_name || 'Guest Customer';
+    const userEmail = sanitizeText(req.body.userEmail, 120).toLowerCase() || req.authUser?.email || '';
+    const subject = sanitizeText(req.body.subject, 140);
+    const category = sanitizeText(req.body.category, 40) || 'General';
+    const orderId = sanitizeText(req.body.orderId, 40);
+    const message = sanitizeText(req.body.message, 1500);
+    if (!subject || !message || !userEmail) {
+      res.status(400).json({ error: 'Subject, email, and message are required.' });
+      return;
+    }
+    const id = `tkt-${Date.now()}`;
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO support_tickets (id, user_id, user_name, user_email, subject, category, order_id, message, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`
+    ).run(id, req.authUser?.id || null, userName, userEmail, subject, category, orderId, message, now, now);
+
+    createUserNotification(db, getWs(), {
+      userId: 'owner',
+      roleScope: 'admin',
+      title: `New Support Ticket: ${subject}`,
+      message: `From ${userName} (${category})`,
+      type: 'info',
+      relatedId: id,
+    });
+    res.status(201).json({ ok: true, id });
+  });
+
+  app.patch('/api/admin/support-tickets/:id', requireAdmin, (req: AuthedReq, res: Response) => {
+    const id = sanitizeText(req.params.id, 80);
+    const status = sanitizeText(req.body.status, 30) || 'resolved';
+    const adminReply = sanitizeText(req.body.adminReply, 1500);
+    const tkt = db.prepare('SELECT * FROM support_tickets WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!tkt) {
+      res.status(404).json({ error: 'Support ticket not found.' });
+      return;
+    }
+    db.prepare('UPDATE support_tickets SET status = ?, admin_reply = ?, updated_at = ? WHERE id = ?').run(
+      status,
+      adminReply,
+      new Date().toISOString(),
+      id
+    );
+    if (tkt.user_id) {
+      createUserNotification(db, getWs(), {
+        userId: String(tkt.user_id),
+        roleScope: 'customer',
+        title: `Support Reply: ${String(tkt.subject)}`,
+        message: adminReply || `Your ticket status changed to ${status}.`,
+        type: 'info',
+        linkTab: 'account-settings',
+        relatedId: id,
+      });
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/newsletter/subscribe', async (req: AuthedReq, res: Response) => {
+    const email = sanitizeText(req.body.email, 120).toLowerCase();
+    const fullName = sanitizeText(req.body.fullName, 80);
+    const source = sanitizeText(req.body.source, 40) || 'footer';
+    if (!email || !email.includes('@')) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const id = `nl-${Date.now()}`;
+    db.prepare(
+      `INSERT INTO newsletter_subscribers (id, email, full_name, source, is_active, created_at)
+       VALUES (?, ?, ?, ?, 1, ?)
+       ON CONFLICT(email) DO UPDATE SET is_active = 1, full_name = COALESCE(NULLIF(excluded.full_name, ''), newsletter_subscribers.full_name)`
+    ).run(id, email, fullName, source, now);
+
+    await dispatchTransactionalEmail(db, {
+      to: email,
+      subject: 'Subscribed to Mega Store VIP Deals & Flash Alerts',
+      template: 'newsletter_welcome',
+      html: buildMegaStoreEmailHtml({
+        heading: 'Welcome to Mega Store Insider Alerts',
+        bodyLines: [
+          'Thank you for subscribing! You will be first to receive Flash Sales, Buy 2 Get 1 deals, and Kogi same-day dispatch offers.',
+          'Use code ALEX15 for 15% off eligible checkout orders.',
+        ],
+        highlightBox: 'Promo Code: ALEX15',
+      }),
+    });
+
+    res.status(201).json({ ok: true, subscribed: true });
+  });
+
+  app.get('/api/admin/newsletter', requireAdmin, (_req: AuthedReq, res: Response) => {
+    const rows = db.prepare('SELECT * FROM newsletter_subscribers ORDER BY created_at DESC').all() as Array<Record<string, unknown>>;
+    res.json({
+      subscribers: rows.map((s) => ({
+        id: String(s.id),
+        email: String(s.email),
+        fullName: String(s.full_name || ''),
+        source: String(s.source || 'footer'),
+        isActive: Boolean(s.is_active),
+        createdAt: String(s.created_at),
+      })),
+    });
+  });
+
+  app.get('/api/cookie-preferences', (req: AuthedReq, res: Response) => {
+    const visitorId = req.authUser?.id || sanitizeText(req.query.visitorId, 80) || 'default';
+    const row = db.prepare('SELECT * FROM cookie_preferences WHERE visitor_id = ?').get(visitorId) as
+      | Record<string, unknown>
+      | undefined;
+    res.json({
+      essential: true,
+      analytics: row ? Boolean(row.analytics) : true,
+      marketing: row ? Boolean(row.marketing) : true,
+    });
+  });
+
+  app.post('/api/cookie-preferences', (req: AuthedReq, res: Response) => {
+    const visitorId = req.authUser?.id || sanitizeText(req.body.visitorId, 80) || 'default';
+    const analytics = req.body.analytics !== false ? 1 : 0;
+    const marketing = req.body.marketing !== false ? 1 : 0;
+    db.prepare(
+      `INSERT OR REPLACE INTO cookie_preferences (visitor_id, essential, analytics, marketing, updated_at)
+       VALUES (?, 1, ?, ?, ?)`
+    ).run(visitorId, analytics, marketing, new Date().toISOString());
+    res.json({ ok: true, essential: true, analytics: Boolean(analytics), marketing: Boolean(marketing) });
+  });
+
+  // ── Multiple Administrator Accounts & Role-Based Permissions (RBAC) ───────
+  app.get('/api/admin/staff', requireAdmin, (_req: AuthedReq, res: Response) => {
+    const rows = db
+      .prepare("SELECT id, full_name, email, phone, admin_role, admin_permissions_json, created_at FROM users WHERE id = 'owner' OR admin_role != '' ORDER BY created_at ASC")
+      .all() as Array<Record<string, unknown>>;
+
+    res.json({
+      staff: rows.map((r) => {
+        let perms: string[] = [];
+        try {
+          perms = JSON.parse(String(r.admin_permissions_json || '[]'));
+        } catch {
+          perms = [];
+        }
+        return {
+          id: String(r.id),
+          fullName: String(r.full_name),
+          email: String(r.email),
+          phone: String(r.phone || ''),
+          adminRole: String(r.admin_role || (r.id === 'owner' ? 'super_admin' : '')),
+          adminPermissions: r.id === 'owner' ? ['*'] : perms,
+          createdAt: String(r.created_at),
+        };
+      }),
+    });
+  });
+
+  app.post('/api/admin/staff', requireAdmin, (req: AuthedReq, res: Response) => {
+    const actor = req.authUser;
+    const isSuperAdmin = actor && (actor.id === 'owner' || (actor as Record<string, unknown>).admin_role === 'super_admin');
+    if (!isSuperAdmin) {
+      res.status(403).json({ error: 'Only Super Admin can create or assign administrator accounts.' });
+      return;
+    }
+
+    const fullName = sanitizeText(req.body.fullName, 80);
+    const email = sanitizeText(req.body.email, 120).toLowerCase();
+    const phone = sanitizeText(req.body.phone, 40) || '+234 800 000 0000';
+    const adminRole = sanitizeText(req.body.adminRole, 40) || 'operations_manager';
+    const password = String(req.body.password || '');
+    const permissions = Array.isArray(req.body.adminPermissions)
+      ? req.body.adminPermissions.map((p: unknown) => sanitizeText(p, 40)).filter(Boolean)
+      : ['orders', 'tracking', 'inventory'];
+
+    if (!fullName || !email || !email.includes('@')) {
+      res.status(400).json({ error: 'Valid full name and email are required.' });
+      return;
+    }
+
+    const existing = db.prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?)').get(email) as
+      | Record<string, unknown>
+      | undefined;
+
+    const now = new Date().toISOString();
+    if (existing) {
+      db.prepare('UPDATE users SET admin_role = ?, admin_permissions_json = ? WHERE id = ?').run(
+        adminRole,
+        JSON.stringify(adminRole === 'super_admin' ? ['*'] : permissions),
+        String(existing.id)
+      );
+      logAudit(actor!.id, actor!.email, 'admin_staff_grant', `Granted ${adminRole} to ${email}`);
+      res.status(200).json({ ok: true, id: String(existing.id), updated: true });
+      return;
+    }
+
+    if (password.length < 8) {
+      res.status(400).json({ error: 'New administrator password must be at least 8 characters.' });
+      return;
+    }
+
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+    const passwordHash = `${salt}:${derived}`;
+    const newId = `adm-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+
+    db.prepare(
+      `INSERT INTO users (
+        id, full_name, email, phone, password_hash, role, email_verified,
+        admin_role, admin_permissions_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, 'buyer', 1, ?, ?, ?)`
+    ).run(
+      newId,
+      fullName,
+      email,
+      phone,
+      passwordHash,
+      adminRole,
+      JSON.stringify(adminRole === 'super_admin' ? ['*'] : permissions),
+      now
+    );
+
+    logAudit(actor!.id, actor!.email, 'admin_staff_create', `Created admin staff ${email} (${adminRole})`);
+    res.status(201).json({ ok: true, id: newId });
+  });
+
+  app.patch('/api/admin/staff/:id', requireAdmin, (req: AuthedReq, res: Response) => {
+    const actor = req.authUser;
+    const isSuperAdmin = actor && (actor.id === 'owner' || (actor as Record<string, unknown>).admin_role === 'super_admin');
+    if (!isSuperAdmin) {
+      res.status(403).json({ error: 'Only Super Admin can update administrator roles.' });
+      return;
+    }
+    const id = sanitizeText(req.params.id, 80);
+    if (id === 'owner') {
+      res.status(400).json({ error: 'Primary owner account retains permanent Super Admin privileges.' });
+      return;
+    }
+    const adminRole = sanitizeText(req.body.adminRole, 40) || 'operations_manager';
+    const permissions = Array.isArray(req.body.adminPermissions)
+      ? req.body.adminPermissions.map((p: unknown) => sanitizeText(p, 40)).filter(Boolean)
+      : [];
+    db.prepare('UPDATE users SET admin_role = ?, admin_permissions_json = ? WHERE id = ?').run(
+      adminRole,
+      JSON.stringify(adminRole === 'super_admin' ? ['*'] : permissions),
+      id
+    );
+    logAudit(actor!.id, actor!.email, 'admin_staff_update', `Updated role ${adminRole} for staff ${id}`);
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/admin/staff/:id', requireAdmin, (req: AuthedReq, res: Response) => {
+    const actor = req.authUser;
+    const isSuperAdmin = actor && (actor.id === 'owner' || (actor as Record<string, unknown>).admin_role === 'super_admin');
+    if (!isSuperAdmin) {
+      res.status(403).json({ error: 'Only Super Admin can revoke administrator access.' });
+      return;
+    }
+    const id = sanitizeText(req.params.id, 80);
+    if (id === 'owner') {
+      res.status(400).json({ error: 'Cannot revoke primary store owner.' });
+      return;
+    }
+    db.prepare("UPDATE users SET admin_role = '', admin_permissions_json = '[]' WHERE id = ?").run(id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND is_admin = 1').run(id);
+    logAudit(actor!.id, actor!.email, 'admin_staff_revoke', `Revoked admin privileges for ${id}`);
+    res.json({ ok: true });
   });
 }

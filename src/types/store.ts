@@ -8,7 +8,7 @@ export type StorefrontTab =
   | 'rewards'
   | 'seller-hub'
   | 'track-order'
-  | 'mega-ai'
+  | 'promos'
   | 'mega-together'
   | 'mega-auction'
   | 'mega-live'
@@ -21,7 +21,15 @@ export type AdminSection =
   | 'analytics'
   | 'revenue'
   | 'orders'
+  | 'payments'
   | 'delivery'
+  | 'categories'
+  | 'inventory'
+  | 'promotions'
+  | 'coupons'
+  | 'homepage'
+  | 'reviews'
+  | 'support'
   | 'affiliates'
   | 'vendors'
   | 'financials'
@@ -33,6 +41,8 @@ export type AdminSection =
   | 'email-logs'
   | 'policies'
   | 'security'
+  | 'staff'
+  | 'settings'
   | 'email'
   | 'chat'
   | 'todo'
@@ -70,6 +80,8 @@ export interface UserAccount {
   vipExpiresAt?: string;
   birthdayClaimed?: boolean;
   aiPrivacyConsent?: boolean;
+  adminRole?: string;
+  adminPermissions?: string[];
   createdAt: string;
 }
 
@@ -94,17 +106,32 @@ export interface PricePoint {
   recordedAt: string;
 }
 
+export interface ProductSpec {
+  label: string;
+  value: string;
+}
+
+export interface ProductVariation {
+  name: string;
+  options: string[];
+  priceDelta?: number;
+}
+
 export interface Product {
   id: string;
   name: string;
   brand: string;
   category: string;
+  subcategory?: string;
+  sku?: string;
   price: number;
   originalPrice?: number;
   rating: number;
   reviewCount: number;
   description: string;
   stock: number;
+  availability?: 'in_stock' | 'low_stock' | 'out_of_stock' | 'preorder';
+  shippingInfo?: string;
   featuredSection?: 'love' | 'catalog' | 'both';
   isFlashSale?: boolean;
   flashEndsAt?: string;
@@ -116,10 +143,98 @@ export interface Product {
   platformSharePct: number;
   artworkType: ArtworkType;
   imageUrl?: string;
+  images?: string[];
+  videoUrl?: string;
+  specs?: ProductSpec[];
+  variations?: ProductVariation[];
+  colors?: string[];
+  sizes?: string[];
+  tags?: string[];
+  relatedProductIds?: string[];
+  weightKg?: number;
   isSponsored?: boolean;
+  isFeaturedStore?: boolean;
   salesCount?: number;
   viewsCount?: number;
   priceHistory?: PricePoint[];
+  createdAt: string;
+}
+
+export interface CategoryItem {
+  id: string;
+  name: string;
+  slug: string;
+  parentId?: string | null;
+  imageUrl?: string;
+  description?: string;
+  sortOrder: number;
+  isActive: boolean;
+  subcategories?: CategoryItem[];
+  productCount?: number;
+  createdAt?: string;
+}
+
+export type PromotionType =
+  | 'flash_sale'
+  | 'limited_time'
+  | 'discount_pct'
+  | 'discount_fixed'
+  | 'bogo'
+  | 'buy2get1'
+  | 'coupon'
+  | 'holiday'
+  | 'sponsored';
+
+export interface PromotionCampaign {
+  id: string;
+  title: string;
+  subtitle?: string;
+  type: PromotionType;
+  code?: string;
+  discountPct?: number;
+  discountAmount?: number;
+  minOrderAmount?: number;
+  targetCategory?: string;
+  targetProductIds?: string[];
+  bannerImageUrl?: string;
+  startAt: string;
+  endAt: string;
+  usageLimit?: number;
+  usageCount?: number;
+  isActive: boolean;
+  createdAt?: string;
+}
+
+export interface HomepageSectionConfig {
+  sectionKey: string;
+  title: string;
+  subtitle: string;
+  isEnabled: boolean;
+  sortOrder: number;
+  badgeText?: string;
+}
+
+export interface SupportTicket {
+  id: string;
+  userId?: string;
+  userName: string;
+  userEmail: string;
+  subject: string;
+  category: string;
+  orderId?: string;
+  message: string;
+  adminReply?: string;
+  status: 'open' | 'in_progress' | 'resolved' | 'closed';
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface NewsletterSubscriber {
+  id: string;
+  email: string;
+  fullName?: string;
+  source?: string;
+  isActive: boolean;
   createdAt: string;
 }
 
@@ -127,6 +242,8 @@ export interface CartItem {
   productId: string;
   quantity: number;
   savedForLater?: boolean;
+  selectedColor?: string;
+  selectedSize?: string;
 }
 
 export type OrderStatus =
@@ -148,15 +265,25 @@ export interface OrderItem {
 
 export interface Order {
   id: string;
+  invoiceNumber?: string;
   userId?: string;
   customerName: string;
   customerEmail: string;
   customerPhone: string;
   kogiZone: string;
   shippingAddress: string;
-  paymentMethod: 'Pay on Delivery (Kogi State)' | 'Paystack Card / Bank';
+  paymentMethod:
+    | 'Pay on Delivery (Kogi State)'
+    | 'Paystack Card / Bank'
+    | 'Bank Transfer (Admin Verification)';
   paymentStatus?: string;
   paymentReference?: string;
+  paymentVerified?: boolean;
+  bankTransferRef?: string;
+  bankTransferSender?: string;
+  bankTransferProof?: string;
+  bankVerifiedAt?: string;
+  bankVerifiedBy?: string;
   items: OrderItem[];
   subtotal: number;
   deliveryFee: number;
@@ -210,7 +337,6 @@ export interface SellerSuborder {
   createdAt: string;
   updatedAt: string;
 }
-
 
 export interface TrackingEvent {
   id: string;
@@ -274,7 +400,6 @@ export interface DeliveryZone {
   isActive: boolean;
   enabled?: boolean;
 }
-
 
 export interface AffiliatePlan {
   id: string;
@@ -479,6 +604,9 @@ export interface PlatformSettings {
   platformCommissionPct: number;
   affiliateActivationFee: number;
   heroAnnouncement: string;
+  bankTransferBank?: string;
+  bankTransferAccountName?: string;
+  bankTransferAccountNumber?: string;
 }
 
 export interface PolicySection {
@@ -562,11 +690,12 @@ export interface CheckoutQuoteResponse {
   affiliateCommissionTotal: number;
   customerServiceFee?: number;
   estimatedProcessorFee?: number;
+  appliedPromoTitle?: string;
 }
 
 export interface TrackingLookupResponse {
-  order: Order;
-  suborders: SellerSuborder[];
+  order?: Order;
+  suborders?: SellerSuborder[];
   events: TrackingEvent[];
   estimatedDelivery?: string;
   trackingCode?: string;
@@ -574,10 +703,13 @@ export interface TrackingLookupResponse {
   parentOrderId?: string;
   kogiZone?: string;
   status?: string;
+  paymentStatus?: string;
   rejectionReason?: string;
   items?: any[];
   shippingAddress?: string;
   shipment?: any;
+  latestGps?: GpsCoordinate | null;
+  privacyRestricted?: boolean;
 }
 
 export interface AffiliateDashboardResponse {
@@ -606,4 +738,3 @@ export interface AffiliateDashboardResponse {
   };
   daily7?: any[];
 }
-

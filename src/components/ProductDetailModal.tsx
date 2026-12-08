@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BadgeCheck,
   BellRing,
@@ -6,6 +6,7 @@ import {
   Heart,
   MessageCircleQuestion,
   Minus,
+  PlayCircle,
   Plus,
   Share2,
   ShieldCheck,
@@ -17,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { formatNaira } from '../lib/currency';
 import { Product, UserAccount } from '../types/store';
 import { ProductArtwork } from './ProductArtwork';
 
@@ -41,13 +43,20 @@ interface QuestionItem {
 
 interface ProductDetailModalProps {
   product: Product | null;
+  allProducts?: Product[];
   currentUser: UserAccount | null;
   isWishlisted: boolean;
   isCompared: boolean;
   isFollowingSeller: boolean;
   onClose: () => void;
+  onSelectProduct?: (product: Product) => void;
   onToggleWishlist: (id: string) => void;
-  onAddToCart: (productId: string, quantity: number) => void;
+  onAddToCart: (
+    productId: string,
+    quantity: number,
+    selectedColor?: string,
+    selectedSize?: string
+  ) => void;
   onToggleCompare: (productId: string) => void;
   onToggleFollowSeller: (sellerId: string) => void;
   onOpenSellerStorefront: (sellerId: string) => void;
@@ -56,11 +65,13 @@ interface ProductDetailModalProps {
 
 export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   product,
+  allProducts = [],
   currentUser,
   isWishlisted,
   isCompared,
   isFollowingSeller,
   onClose,
+  onSelectProduct,
   onToggleWishlist,
   onAddToCart,
   onToggleCompare,
@@ -72,6 +83,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [detailTab, setDetailTab] = useState<'overview' | 'reviews' | 'qa' | 'price'>('overview');
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
+  const [activeMediaIndex, setActiveMediaIndex] = useState(0);
+  const [showVideo, setShowVideo] = useState(false);
+  const [selectedColor, setSelectedColor] = useState<string>('');
+  const [selectedSize, setSelectedSize] = useState<string>('');
 
   const [revRating, setRevRating] = useState(5);
   const [revComment, setRevComment] = useState('');
@@ -83,7 +98,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   useEffect(() => {
     if (!product) return;
     setQuantity(1);
-    setTargetPrice(String(Math.max(5, Math.round(product.price * 0.85))));
+    setActiveMediaIndex(0);
+    setShowVideo(false);
+    setSelectedColor(product.colors?.[0] || '');
+    setSelectedSize(product.sizes?.[0] || '');
+    setTargetPrice(String(Math.max(100, Math.round(product.price * 0.85))));
     apiRequest<{ reviews: ReviewItem[]; questions: QuestionItem[] }>(
       `/api/products/${product.id}/community`
     )
@@ -94,7 +113,32 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       .catch(() => {});
   }, [product]);
 
+  const galleryImages = useMemo(() => {
+    if (!product) return [];
+    const list = [product.imageUrl, ...(product.images || [])].filter(
+      (x): x is string => Boolean(x)
+    );
+    return Array.from(new Set(list));
+  }, [product]);
+
+  const relatedProducts = useMemo(() => {
+    if (!product || allProducts.length === 0) return [];
+    const explicit = (product.relatedProductIds || [])
+      .map((id) => allProducts.find((p) => p.id === id))
+      .filter((p): p is Product => Boolean(p && p.id !== product.id));
+    if (explicit.length >= 3) return explicit.slice(0, 4);
+    const sameCat = allProducts.filter(
+      (p) => p.id !== product.id && p.category === product.category
+    );
+    return Array.from(new Set([...explicit, ...sameCat])).slice(0, 4);
+  }, [product, allProducts]);
+
   if (!product) return null;
+
+  const discountPct =
+    product.originalPrice && product.originalPrice > product.price
+      ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
+      : product.flashDiscountPct || 0;
 
   const reloadCommunity = async () => {
     const res = await apiRequest<{ reviews: ReviewItem[]; questions: QuestionItem[] }>(
@@ -178,7 +222,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           notifyRestock: true,
         }),
       });
-      onToast(`Price alert set for ₦${Number(targetPrice).toFixed(2)}!`);
+      onToast(`Price alert set for ${formatNaira(Number(targetPrice))}!`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Unable to set price alert.');
     }
@@ -194,7 +238,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1F3A]/75 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl border border-[#E2E8F0] bg-white text-[#172033] shadow-2xl">
+      <div className="relative w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl border border-[#E2E8F0] bg-white text-[#172033] shadow-2xl">
         <button
           type="button"
           onClick={onClose}
@@ -205,13 +249,54 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         </button>
 
         <div className="grid grid-cols-1 md:grid-cols-12 items-stretch">
-          <div className="md:col-span-5 bg-[#F4F6F9] flex items-center justify-center p-4">
-            <ProductArtwork
-              artworkType={product.artworkType}
-              imageUrl={product.imageUrl}
-              alt={product.name}
-              className="w-full aspect-square rounded-xl border border-[#E2E8F0] bg-white"
-            />
+          {/* Multi-Image Gallery & Video Column */}
+          <div className="md:col-span-5 bg-[#F4F6F9] flex flex-col justify-between p-4 gap-3">
+            {showVideo && product.videoUrl ? (
+              <div className="w-full aspect-square rounded-xl border border-[#E2E8F0] bg-black overflow-hidden flex items-center justify-center">
+                <video src={product.videoUrl} controls className="h-full w-full object-contain" />
+              </div>
+            ) : (
+              <ProductArtwork
+                artworkType={product.artworkType}
+                imageUrl={galleryImages[activeMediaIndex] || product.imageUrl}
+                alt={product.name}
+                className="w-full aspect-square rounded-xl border border-[#E2E8F0] bg-white"
+              />
+            )}
+
+            {(galleryImages.length > 1 || product.videoUrl) && (
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {galleryImages.map((img, i) => (
+                  <button
+                    key={`${img}-${i}`}
+                    type="button"
+                    onClick={() => {
+                      setShowVideo(false);
+                      setActiveMediaIndex(i);
+                    }}
+                    className={`h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2 ${
+                      !showVideo && activeMediaIndex === i
+                        ? 'border-[#F58220]'
+                        : 'border-[#E2E8F0]'
+                    }`}
+                  >
+                    <img src={img} alt={`${product.name} view ${i + 1}`} className="h-full w-full object-cover" />
+                  </button>
+                ))}
+                {product.videoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setShowVideo(true)}
+                    className={`h-14 w-14 shrink-0 flex flex-col items-center justify-center rounded-lg border-2 bg-[#102B50] text-white text-[10px] font-bold ${
+                      showVideo ? 'border-[#F58220]' : 'border-[#E2E8F0]'
+                    }`}
+                  >
+                    <PlayCircle className="h-5 w-5 text-[#F58220]" />
+                    <span>Video</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="md:col-span-7 flex flex-col justify-between p-5 sm:p-6 space-y-4">
@@ -232,10 +317,23 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   )}
                 </button>
                 <span aria-hidden="true" className="text-[#64748B]">·</span>
-                <span className="text-[#64748B] font-medium">{product.category}</span>
+                <span className="text-[#64748B] font-medium">
+                  {product.category}
+                  {product.subcategory ? ` / ${product.subcategory}` : ''}
+                </span>
+                {product.sku && (
+                  <span className="font-mono-num text-[10px] text-[#64748B]">
+                    SKU: {product.sku}
+                  </span>
+                )}
                 {product.stock <= 10 && product.stock > 0 && (
                   <span className="rounded bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-[#DC3545]">
                     Only {product.stock} left!
+                  </span>
+                )}
+                {product.stock === 0 && (
+                  <span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                    Out of Stock
                   </span>
                 )}
               </div>
@@ -267,18 +365,67 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
               <div className="flex items-baseline gap-3 pt-1 tabular-nums">
                 <span className="font-display text-3xl font-extrabold text-[#102B50]">
-                  ₦{product.price.toFixed(2)}
+                  {formatNaira(product.price)}
                 </span>
-                {product.originalPrice && (
+                {product.originalPrice && product.originalPrice > product.price && (
                   <span className="text-sm text-[#64748B] line-through">
-                    ₦{product.originalPrice.toFixed(2)}
+                    {formatNaira(product.originalPrice)}
+                  </span>
+                )}
+                {discountPct > 0 && (
+                  <span className="rounded-md bg-[#F58220]/15 px-2 py-0.5 text-xs font-extrabold text-[#F58220]">
+                    -{discountPct}%
                   </span>
                 )}
               </div>
 
+              {/* Color & Size Variations */}
+              {(product.colors?.length || product.sizes?.length) && (
+                <div className="space-y-2 pt-1">
+                  {product.colors && product.colors.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="font-semibold text-[#64748B] mr-1">Color:</span>
+                      {product.colors.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setSelectedColor(c)}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                            selectedColor === c
+                              ? 'border-[#F58220] bg-orange-50 text-[#102B50]'
+                              : 'border-[#E2E8F0] bg-white text-[#64748B]'
+                          }`}
+                        >
+                          {c}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {product.sizes && product.sizes.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="font-semibold text-[#64748B] mr-1">Option / Size:</span>
+                      {product.sizes.map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => setSelectedSize(s)}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                            selectedSize === s
+                              ? 'border-[#F58220] bg-orange-50 text-[#102B50]'
+                              : 'border-[#E2E8F0] bg-white text-[#64748B]'
+                          }`}
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex flex-wrap gap-1.5 border-b border-[#E2E8F0] pt-1 pb-2 text-xs">
                 {[
-                  { id: 'overview', label: 'Details' },
+                  { id: 'overview', label: 'Details & Specs' },
                   { id: 'reviews', label: `Reviews (${reviews.length})` },
                   { id: 'qa', label: `Q&A (${questions.length})` },
                   { id: 'price', label: 'Price Tracker' },
@@ -303,15 +450,29 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   <p className="text-xs sm:text-sm text-[#172033] leading-relaxed">
                     {product.description}
                   </p>
+                  {product.specs && product.specs.length > 0 && (
+                    <div className="rounded-xl border border-[#E2E8F0] bg-[#F4F6F9] divide-y divide-[#E2E8F0] text-xs">
+                      {product.specs.map((sp, i) => (
+                        <div key={`${sp.label}-${i}`} className="flex justify-between px-3 py-1.5">
+                          <span className="text-[#64748B]">{sp.label}</span>
+                          <span className="font-semibold text-[#102B50]">{sp.value}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <div className="space-y-1.5 text-xs text-[#64748B]">
                     <div className="flex items-center gap-2">
                       <Truck className="h-4 w-4 text-[#16A36A] shrink-0" />
-                      <span>Delivery Before Pay across Kogi State &amp; Paystack Checkout</span>
+                      <span>
+                        {product.shippingInfo ||
+                          'Delivery Before Pay across Kogi State, Bank Transfer & Paystack'}
+                      </span>
                     </div>
                     <div className="flex items-center gap-2">
                       <ShieldCheck className="h-4 w-4 text-[#F58220] shrink-0" />
                       <span>
-                        {product.stock} in stock · Affiliate commission: {product.affiliateCommissionPct}%
+                        {product.stock} in stock · Affiliate commission:{' '}
+                        {product.affiliateCommissionPct}%
                       </span>
                     </div>
                   </div>
@@ -469,7 +630,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                           key={idx}
                           className="rounded-lg border border-[#E2E8F0] bg-[#F4F6F9] p-2 text-center tabular-nums"
                         >
-                          <div className="font-bold text-[#102B50]">₦{pt.price.toFixed(2)}</div>
+                          <div className="font-bold text-[#102B50]">{formatNaira(pt.price)}</div>
                           <div className="text-[10px] text-[#64748B]">
                             {new Date(pt.recordedAt).toLocaleDateString()}
                           </div>
@@ -569,18 +730,60 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
               <button
                 type="button"
+                disabled={product.stock === 0}
                 onClick={() => {
-                  onAddToCart(product.id, quantity);
+                  onAddToCart(
+                    product.id,
+                    quantity,
+                    selectedColor || undefined,
+                    selectedSize || undefined
+                  );
                   onClose();
                 }}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#F58220] py-3 text-sm font-bold text-white shadow-xs hover:bg-[#e07114]"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#F58220] py-3 text-sm font-bold text-white shadow-xs hover:bg-[#e07114] disabled:opacity-50"
               >
                 <ShoppingBag className="h-4 w-4" />
-                <span>Add to Bag · ₦{(product.price * quantity).toFixed(2)}</span>
+                <span>
+                  {product.stock === 0
+                    ? 'Currently Out of Stock'
+                    : `Add to Bag · ${formatNaira(product.price * quantity)}`}
+                </span>
               </button>
             </div>
           </div>
         </div>
+
+        {/* Related Products Strip */}
+        {relatedProducts.length > 0 && (
+          <div className="border-t border-[#E2E8F0] bg-[#F4F6F9] p-5 space-y-3">
+            <h3 className="font-display text-sm font-bold text-[#102B50]">
+              Customers Also Viewed in {product.category}
+            </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {relatedProducts.map((rel) => (
+                <button
+                  key={rel.id}
+                  type="button"
+                  onClick={() => onSelectProduct?.(rel)}
+                  className="rounded-xl border border-[#E2E8F0] bg-white p-2.5 text-left hover:border-[#F58220] transition"
+                >
+                  <ProductArtwork
+                    artworkType={rel.artworkType}
+                    imageUrl={rel.imageUrl}
+                    alt={rel.name}
+                    className="w-full aspect-square rounded-lg mb-2"
+                  />
+                  <div className="text-xs font-semibold text-[#102B50] line-clamp-1">
+                    {rel.name}
+                  </div>
+                  <div className="font-mono-num text-xs font-bold text-[#F58220]">
+                    {formatNaira(rel.price)}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

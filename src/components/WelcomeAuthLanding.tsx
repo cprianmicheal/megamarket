@@ -22,6 +22,7 @@ interface WelcomeAuthLandingProps {
   configStatus: ServiceConfigStatus;
   activePolicy?: PolicyDocument | null;
   onAuthenticated: (account: UserAccount, toastMessage: string) => void;
+  onContinueAsGuest?: () => void;
 }
 
 export function validateStrongPassword(pw: string) {
@@ -48,6 +49,7 @@ export const WelcomeAuthLanding: React.FC<WelcomeAuthLandingProps> = ({
   configStatus,
   activePolicy,
   onAuthenticated,
+  onContinueAsGuest,
 }) => {
   const [tab, setTab] = useState<'register' | 'login' | 'forgot' | 'verify'>('register');
   const [role, setRole] = useState<AccountRole>('seller');
@@ -337,7 +339,7 @@ export const WelcomeAuthLanding: React.FC<WelcomeAuthLandingProps> = ({
         </div>
         <div className="hidden sm:flex items-center gap-2 rounded-full border border-white/20 bg-[#061233]/75 px-4 py-2 text-xs text-slate-200 backdrop-blur-md">
           <ShieldCheck className="h-4 w-4 text-[#ff6b00]" />
-          <span>30-Day Trusted Session · Kogi State Pay-on-Delivery &amp; Paystack</span>
+          <span>15-Day Trusted Session · Kogi State Pay-on-Delivery, Bank Transfer &amp; Paystack</span>
         </div>
       </header>
 
@@ -346,7 +348,7 @@ export const WelcomeAuthLanding: React.FC<WelcomeAuthLandingProps> = ({
         {/* Left Welcome Message */}
         <div className="lg:col-span-6 space-y-6">
           <div className="inline-flex items-center gap-2 rounded-full border border-[#ff6b00]/40 bg-[#ff6b00]/15 px-3.5 py-1.5 text-xs font-semibold text-[#ff9d52]">
-            <span>Mega Store Next-Gen Multi-Vendor &amp; AI Marketplace</span>
+            <span>Mega Store Nigeria · Multi-Vendor Digital Marketplace</span>
           </div>
 
           <h1
@@ -362,6 +364,20 @@ export const WelcomeAuthLanding: React.FC<WelcomeAuthLandingProps> = ({
             Kogi State.
           </p>
 
+          {onContinueAsGuest && (
+            <div>
+              <button
+                type="button"
+                onClick={onContinueAsGuest}
+                className="inline-flex items-center gap-2 rounded-xl border border-[#ff6b00] bg-[#ff6b00]/20 px-5 py-2.5 text-sm font-bold text-white shadow-lg hover:bg-[#ff6b00] transition"
+              >
+                <ShoppingBag className="h-4 w-4" />
+                <span>Browse &amp; Shop as Guest</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
             {[
               {
@@ -376,7 +392,7 @@ export const WelcomeAuthLanding: React.FC<WelcomeAuthLandingProps> = ({
               },
               {
                 title: 'Shopper & VIP',
-                desc: 'Mega AI search, Group Buy, Auctions & Pay on Delivery',
+                desc: 'Flash Sales, Buy 2 Get 1, Bank Transfer & Pay on Delivery',
                 icon: ShoppingBag,
               },
             ].map((card) => {
@@ -433,7 +449,7 @@ export const WelcomeAuthLanding: React.FC<WelcomeAuthLandingProps> = ({
               {emailPermStep && (
                 <form onSubmit={handleQuickEmailAllow} className="space-y-2.5 pt-1">
                   <p className="text-[11px] text-slate-300">
-                    Grant one-click email permission to enter Mega Store (30-day encrypted session).
+                    Grant one-click email permission to enter Mega Store (15-day encrypted session).
                     Select your account type below first.
                   </p>
                   <div className="flex flex-col sm:flex-row gap-2">
@@ -668,7 +684,7 @@ export const WelcomeAuthLanding: React.FC<WelcomeAuthLandingProps> = ({
                   disabled={loading}
                   className="w-full rounded-xl bg-[#ff6b00] py-3 text-sm font-bold text-white shadow-[0_8px_24px_rgba(255,107,0,0.35)]"
                 >
-                  {loading ? 'Signing In...' : 'Sign In (Stay Logged In 30 Days)'}
+                  {loading ? 'Signing In...' : 'Sign In (Stay Logged In 15 Days)'}
                 </button>
                 <div className="text-[11px] text-slate-300 space-y-0.5">
                   <div>
@@ -805,7 +821,7 @@ export const WelcomeAuthLanding: React.FC<WelcomeAuthLandingProps> = ({
         <div className="flex flex-wrap items-center gap-3">
           {activePolicy && (
             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-              <CheckCircle2 className="w-3 h-3" /> Policy v{activePolicy.version} Accepted
+              <CheckCircle2 className="w-3 h-3" /> Customer Policy Accepted
             </span>
           )}
           <span>Kogi State Pay-on-Delivery &amp; Multi-Vendor Digital Marketplace</span>

@@ -77,8 +77,9 @@ export async function initializePaystackPayment(params: {
       callback_url: params.callbackUrl,
       metadata: params.metadata || {},
     };
-    if (params.currency && ['NGN', 'USD', 'GHS', 'ZAR', 'KES'].includes(params.currency.toUpperCase())) {
-      payload.currency = params.currency.toUpperCase();
+    const currencyUpper = (params.currency || 'NGN').toUpperCase();
+    if (['NGN', 'USD', 'GHS', 'ZAR', 'KES'].includes(currencyUpper)) {
+      payload.currency = currencyUpper;
     }
 
     const resp = await fetch('https://api.paystack.co/transaction/initialize', {

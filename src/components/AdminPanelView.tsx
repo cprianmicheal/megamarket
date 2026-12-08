@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  CreditCard,
   Crown,
   DollarSign,
   Edit3,
@@ -18,10 +19,12 @@ import {
   FileCheck2,
   FileText,
   Flame,
+  FolderTree,
   Heart,
   Home,
   KeyRound,
   LayoutGrid,
+  LayoutTemplate,
   List,
   Lock,
   Mail,
@@ -43,19 +46,24 @@ import {
   ShoppingCart,
   Star,
   Store,
+  Tag,
   Trash2,
   TrendingUp,
+  Truck,
   Upload,
   Users,
   X,
 } from 'lucide-react';
 import { MEGA_STORE_LOGO } from '../data/initialStoreData';
 import { apiRequest, setClientAdminToken } from '../lib/api';
+import { formatNaira } from '../lib/currency';
 import {
   AdminMessage,
   AdminPoliciesPayload,
   AdminSection,
   AdminTodo,
+  CategoryItem,
+  HomepageSectionConfig,
   Order,
   OrderMessage,
   OrderStatus,
@@ -63,10 +71,29 @@ import {
   PolicyDocument,
   PolicySection,
   Product,
+  PromotionCampaign,
+  SellerSuborder,
   ServiceConfigStatus,
   UserAccount,
   VipPackage,
 } from '../types/store';
+import {
+  AdminBankPaymentsView,
+  AdminCategoriesManager,
+  AdminHomepageSectionsManager,
+  AdminPromotionsManager,
+  AdminReviewsSupportNewsletterView,
+  AdminStaffRolesView,
+  OrderInvoiceButton,
+} from './AdminAdvancedModules';
+import {
+  AdminAnnouncementsView,
+  AdminDeliveryControlView,
+  AdminEmailCampaignsView,
+  AdminMarketingAdsView,
+  AdminRevenueAnalyticsView,
+  AdminRevenueChargesView,
+} from './AdminOperationsModules';
 import { ProductArtwork } from './ProductArtwork';
 import { UserAvatar } from './UserAvatar';
 import { validateStrongPassword } from './WelcomeAuthLanding';
@@ -179,6 +206,10 @@ interface AdminOverviewResponse {
 
 interface AdminPanelViewProps {
   products: Product[];
+  categories?: CategoryItem[];
+  promotions?: PromotionCampaign[];
+  homepageSections?: HomepageSectionConfig[];
+  suborders?: SellerSuborder[];
   wishlistIds: string[];
   vipPackages: VipPackage[];
   settings: PlatformSettings;
@@ -201,13 +232,17 @@ interface AdminPanelViewProps {
   onToast: (msg: string) => void;
 }
 
-type MultiRange = 'all' | 'under10' | '10to100' | '100to500' | 'over500';
+type MultiRange = 'all' | 'under5k' | '5kto25k' | '25kto100k' | 'over100k';
 type SortMode = 'featured' | 'price-asc' | 'price-desc' | 'rating';
 
 const ITEMS_PER_PAGE = 9;
 
 export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   products,
+  categories = [],
+  promotions = [],
+  homepageSections = [],
+  suborders = [],
   wishlistIds,
   vipPackages,
   settings,
@@ -261,7 +296,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
   // Catalog Filters
   const [multiRange, setMultiRange] = useState<MultiRange>('all');
-  const [maxPriceSlider, setMaxPriceSlider] = useState<number>(3000);
+  const [maxPriceSlider, setMaxPriceSlider] = useState<number>(2000000);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [selectedBrands, setSelectedBrands] = useState<string[]>([]);
   const [minRating, setMinRating] = useState<number>(0);
@@ -277,27 +312,45 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [formState, setFormState] = useState({
     name: '',
     brand: 'Mega Store',
-    category: 'Audio',
-    price: '199',
+    category: 'Electronics',
+    subcategory: '',
+    sku: '',
+    price: '15000',
     originalPrice: '',
     stock: '25',
+    availability: 'in_stock' as 'in_stock' | 'low_stock' | 'out_of_stock' | 'preorder',
+    shippingInfo: 'Delivery Before Pay across Kogi State (24-48h)',
     affiliateCommissionPct: '8',
     isFlashSale: false,
+    isSponsored: false,
     description: '',
     imageUrl: REAL_PHOTO_PRESETS[0].url,
     imageDataUrl: '',
+    extraImagesText: '',
+    videoUrl: '',
+    colorsText: '',
+    sizesText: '',
+    tagsText: '',
+    specsText: '',
   });
 
   // Todo input
   const [newTodoTitle, setNewTodoTitle] = useState('');
   const [newTodoTag, setNewTodoTag] = useState<AdminTodo['tag']>('Inventory');
 
-  // Settings & VIP state
+  // Settings & Bank Transfer & VIP state
   const [commPctInput, setCommPctInput] = useState(String(settings.platformCommissionPct));
   const [affFeeInput, setAffFeeInput] = useState(String(settings.affiliateActivationFee));
   const [heroMsgInput, setHeroMsgInput] = useState(settings.heroAnnouncement);
+  const [bankNameInput, setBankNameInput] = useState(settings.bankTransferBank || 'Access Bank Nigeria');
+  const [bankAccNameInput, setBankAccNameInput] = useState(
+    settings.bankTransferAccountName || 'Mega Store Nigeria Ltd'
+  );
+  const [bankAccNumInput, setBankAccNumInput] = useState(
+    settings.bankTransferAccountNumber || '0123456789'
+  );
   const [vipName, setVipName] = useState('Mega VIP Diamond');
-  const [vipPrice, setVipPrice] = useState('79.99');
+  const [vipPrice, setVipPrice] = useState('15000');
   const [vipDays, setVipDays] = useState('90');
   const [vipBenefits, setVipBenefits] = useState('Free Express Kogi Delivery, 15% Member Discount');
 
@@ -311,6 +364,9 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     setCommPctInput(String(settings.platformCommissionPct));
     setAffFeeInput(String(settings.affiliateActivationFee));
     setHeroMsgInput(settings.heroAnnouncement);
+    if (settings.bankTransferBank) setBankNameInput(settings.bankTransferBank);
+    if (settings.bankTransferAccountName) setBankAccNameInput(settings.bankTransferAccountName);
+    if (settings.bankTransferAccountNumber) setBankAccNumInput(settings.bankTransferAccountNumber);
   }, [settings]);
 
   const fetchOverview = useCallback(async () => {
@@ -383,10 +439,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         if (!match) return false;
       }
 
-      if (multiRange === 'under10' && p.price > 10) return false;
-      if (multiRange === '10to100' && (p.price < 10 || p.price > 100)) return false;
-      if (multiRange === '100to500' && (p.price < 100 || p.price > 500)) return false;
-      if (multiRange === 'over500' && p.price < 500) return false;
+      if (multiRange === 'under5k' && p.price > 5000) return false;
+      if (multiRange === '5kto25k' && (p.price < 5000 || p.price > 25000)) return false;
+      if (multiRange === '25kto100k' && (p.price < 25000 || p.price > 100000)) return false;
+      if (multiRange === 'over100k' && p.price < 100000) return false;
 
       if (p.price > maxPriceSlider) return false;
 
@@ -686,7 +742,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
   const clearAllFilters = () => {
     setMultiRange('all');
-    setMaxPriceSlider(3000);
+    setMaxPriceSlider(2000000);
     setSelectedCategories([]);
     setSelectedBrands([]);
     setMinRating(0);
@@ -700,8 +756,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       id: `prod-${Date.now()}`,
       name: '',
       brand: 'Mega Store',
-      category: 'Audio',
-      price: 199,
+      category: 'Electronics',
+      price: 15000,
       rating: 4.8,
       reviewCount: 1,
       description: '',
@@ -719,15 +775,26 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     setFormState({
       name: '',
       brand: 'Mega Store',
-      category: 'Audio',
-      price: '199',
+      category: categories[0]?.name || 'Electronics',
+      subcategory: '',
+      sku: `MS-${Math.floor(1000 + Math.random() * 9000)}`,
+      price: '15000',
       originalPrice: '',
-      stock: '20',
+      stock: '25',
+      availability: 'in_stock',
+      shippingInfo: 'Delivery Before Pay across Kogi State (24-48h)',
       affiliateCommissionPct: '8',
       isFlashSale: false,
+      isSponsored: false,
       description: '',
       imageUrl: REAL_PHOTO_PRESETS[0].url,
       imageDataUrl: '',
+      extraImagesText: '',
+      videoUrl: '',
+      colorsText: '',
+      sizesText: '',
+      tagsText: '',
+      specsText: '',
     });
   };
 
@@ -738,14 +805,25 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       name: product.name,
       brand: product.brand,
       category: product.category,
+      subcategory: product.subcategory || '',
+      sku: product.sku || '',
       price: String(product.price),
       originalPrice: product.originalPrice ? String(product.originalPrice) : '',
       stock: String(product.stock),
+      availability: product.availability || 'in_stock',
+      shippingInfo: product.shippingInfo || 'Delivery Before Pay across Kogi State (24-48h)',
       affiliateCommissionPct: String(product.affiliateCommissionPct),
       isFlashSale: Boolean(product.isFlashSale),
+      isSponsored: Boolean(product.isSponsored),
       description: product.description,
       imageUrl: product.imageUrl || REAL_PHOTO_PRESETS[0].url,
       imageDataUrl: '',
+      extraImagesText: (product.images || []).join(', '),
+      videoUrl: product.videoUrl || '',
+      colorsText: (product.colors || []).join(', '),
+      sizesText: (product.sizes || []).join(', '),
+      tagsText: (product.tags || []).join(', '),
+      specsText: (product.specs || []).map((s) => `${s.label}: ${s.value}`).join('\n'),
     });
   };
 
@@ -769,25 +847,60 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     if (!editingProduct || !formState.name.trim()) return;
     setSavingProduct(true);
     try {
-      const priceNum = Math.max(1, Number(formState.price) || 99);
+      const priceNum = Math.max(1, Number(formState.price) || 1000);
       const origNum = formState.originalPrice ? Number(formState.originalPrice) : undefined;
       const stockNum = Math.max(0, Number(formState.stock) || 0);
       const commNum = Math.min(35, Math.max(1, Number(formState.affiliateCommissionPct) || 8));
+      const extraImages = formState.extraImagesText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const colors = formState.colorsText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const sizes = formState.sizesText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const tags = formState.tagsText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const specs = formState.specsText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const [label, ...rest] = line.split(':');
+          return { label: label.trim(), value: rest.join(':').trim() || 'Yes' };
+        });
 
       await onSaveProduct(
         {
           name: formState.name.trim(),
           brand: formState.brand.trim() || 'Mega Store',
           category: formState.category.trim() || 'Electronics',
+          subcategory: formState.subcategory.trim() || undefined,
+          sku: formState.sku.trim() || undefined,
           price: priceNum,
           originalPrice: origNum && origNum > priceNum ? origNum : undefined,
           stock: stockNum,
+          availability: formState.availability,
+          shippingInfo: formState.shippingInfo.trim(),
           affiliateCommissionPct: commNum,
           isFlashSale: formState.isFlashSale,
+          isSponsored: formState.isSponsored,
           description:
             formState.description.trim() || 'Available across Kogi State with Delivery Before Pay.',
           imageUrl: formState.imageUrl,
           imageDataUrl: formState.imageDataUrl || undefined,
+          images: extraImages,
+          videoUrl: formState.videoUrl.trim() || undefined,
+          colors,
+          sizes,
+          tags,
+          specs,
         },
         isNewProduct,
         editingProduct.id
@@ -891,42 +1004,167 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 <Circle className="h-2 w-2" />
                 <span>Catalog ({products.length})</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSection('categories');
+                  setMobileSidebarOpen(false);
+                }}
+                className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                  activeSection === 'categories'
+                    ? 'bg-[#ff6b00] text-white shadow-[0_4px_14px_rgba(255,107,0,0.4)]'
+                    : 'text-slate-300'
+                }`}
+              >
+                <FolderTree className="h-3.5 w-3.5" />
+                <span>Categories ({categories.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSection('inventory');
+                  setMobileSidebarOpen(false);
+                }}
+                className={`flex w-full items-center justify-between rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                  activeSection === 'inventory'
+                    ? 'bg-[#ff6b00] text-white shadow-[0_4px_14px_rgba(255,107,0,0.4)]'
+                    : 'text-slate-300'
+                }`}
+              >
+                <span className="flex items-center gap-3">
+                  <Package className="h-3.5 w-3.5" />
+                  <span>Inventory Alerts</span>
+                </span>
+                {products.filter((p) => p.stock <= 5).length > 0 && (
+                  <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-bold text-rose-300">
+                    {products.filter((p) => p.stock <= 5).length}
+                  </span>
+                )}
+              </button>
             </div>
           )}
         </div>
 
         <div className="space-y-1">
           <div className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Marketplace Operations
+            Orders, Payments &amp; Logistics
           </div>
           {[
             { id: 'orders', label: 'Orders & Kogi POD', icon: ShoppingBag, badge: orders.length },
+            {
+              id: 'payments',
+              label: 'Bank Payment Verify',
+              icon: CreditCard,
+              badge:
+                orders.filter(
+                  (o) =>
+                    !o.paymentVerified &&
+                    (o.paymentMethod === 'Bank Transfer (Admin Verification)' ||
+                      o.paymentStatus === 'pending_verification')
+                ).length || undefined,
+            },
+            {
+              id: 'delivery',
+              label: 'Tracking & Couriers',
+              icon: Truck,
+              badge: suborders.length || undefined,
+            },
+            {
+              id: 'revenue',
+              label: 'Revenue Reports & CSV',
+              icon: BarChart3,
+            },
+            {
+              id: 'financials',
+              label: 'Payouts & Ledger',
+              icon: DollarSign,
+              badge: pendingWithdrawals.length || undefined,
+            },
+            {
+              id: 'disputes',
+              label: 'Disputes & Refunds',
+              icon: Scale,
+              badge: openDisputes.length || undefined,
+            },
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveSection(item.id as AdminSection);
+                  setMobileSidebarOpen(false);
+                }}
+                className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-medium transition ${
+                  active
+                    ? 'bg-[#ff6b00] font-semibold text-white shadow-[0_4px_14px_rgba(255,107,0,0.4)]'
+                    : 'text-slate-300'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 truncate">
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.badge !== undefined && (
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                      active ? 'bg-white text-[#0a1d4e]' : 'bg-[#ff6b00]/20 text-[#ff9d52]'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="space-y-1">
+          <div className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Growth &amp; Storefront CMS
+          </div>
+          {[
+            {
+              id: 'homepage',
+              label: 'Homepage Sections',
+              icon: LayoutTemplate,
+            },
+            {
+              id: 'promotions',
+              label: 'Flash Sales & Promos',
+              icon: Tag,
+              badge: promotions.length || undefined,
+            },
+            {
+              id: 'announcements',
+              label: 'Banners & Popups',
+              icon: Megaphone,
+            },
+            {
+              id: 'marketing',
+              label: 'Ad Banners & Pixels',
+              icon: TrendingUp,
+            },
+            {
+              id: 'ads',
+              label: 'Seller Sponsored Ads',
+              icon: Flame,
+              badge: pendingAds.length || undefined,
+            },
             {
               id: 'vendors',
               label: 'Seller KYC Verification',
               icon: Store,
               badge: pendingVendors.length || undefined,
             },
-            {
-              id: 'financials',
-              label: 'Payouts & Refunds',
-              icon: DollarSign,
-              badge: pendingWithdrawals.length || undefined,
-            },
-            {
-              id: 'ads',
-              label: 'Sponsored Ad Reviews',
-              icon: Megaphone,
-              badge: pendingAds.length || undefined,
-            },
-            {
-              id: 'disputes',
-              label: 'Disputes Resolution',
-              icon: Scale,
-              badge: openDisputes.length || undefined,
-            },
-            { id: 'affiliates', label: 'Users & Affiliates', icon: Users, badge: accounts.length },
-            { id: 'vip', label: 'Commission & VIP Rules', icon: Crown },
+            { id: 'affiliates', label: 'Customers & Affiliates', icon: Users, badge: accounts.length },
+            { id: 'reviews', label: 'Customer Reviews', icon: Star },
+            { id: 'support', label: 'Support & Newsletter', icon: MessageSquare },
+            { id: 'vip', label: 'Fees, Bank & VIP Rules', icon: Crown },
           ].map((item) => {
             const Icon = item.icon;
             const active = activeSection === item.id;
@@ -975,18 +1213,19 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
             },
             {
               id: 'email-logs',
-              label: 'Email Delivery Logs',
+              label: 'Emails & Campaigns',
               icon: Send,
               badge: (overview?.emailLogs || []).filter((e) => e.status !== 'sent').length || undefined,
             },
             {
               id: 'policies',
-              label: 'Policies & Acceptance',
+              label: 'Customer Policies',
               icon: FileCheck2,
               badge: policiesData?.stats.pendingCurrentCount || undefined,
             },
             { id: 'security', label: 'Audit & Security Feed', icon: ShieldAlert },
-            { id: 'chat', label: 'Support Chat', icon: MessageSquare },
+            { id: 'staff', label: 'Admin Accounts & Roles', icon: ShieldCheck },
+            { id: 'chat', label: 'Dispatch Chat', icon: MessageSquare },
             { id: 'todo', label: 'Owner Todo', icon: CheckSquare },
             { id: 'calendar', label: 'Campaign Schedule', icon: CalendarIcon },
           ].map((item) => {
@@ -1199,7 +1438,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 >
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-[#ff9d52]">Order #{m.orderId}</span>
-                    <span className="text-[10px] text-emerald-400">+${m.platformShare.toFixed(2)} share</span>
+                    <span className="text-[10px] text-emerald-400">+{formatNaira(m.platformShare)} share</span>
                   </div>
                   <div className="text-[11px] text-slate-300 truncate">{m.summary}</div>
                 </button>
@@ -1209,15 +1448,14 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         </header>
 
         {/* Configuration Notice Bar when optional keys are absent */}
-        {(!configStatus.resendConfigured || !configStatus.paystackConfigured || !configStatus.geminiConfigured) && (
+        {(!configStatus.resendConfigured || !configStatus.paystackConfigured) && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#ff6b00]/40 bg-[#ff6b00]/10 px-4 py-2.5 text-xs text-slate-200">
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 text-[#ff9d52] shrink-0" />
               <span>
                 External Secrets Status:
-                {!configStatus.resendConfigured && ' [RESEND_API_KEY + EMAIL_FROM needed for real email]'}
+                {!configStatus.resendConfigured && ' [RESEND_API_KEY + EMAIL_FROM needed for automated email]'}
                 {!configStatus.paystackConfigured && ' [PAYSTACK_SECRET_KEY needed for card checkout]'}
-                {!configStatus.geminiConfigured && ' [GEMINI_API_KEY needed for Mega AI & Visual Search]'}
               </span>
             </div>
             <button
@@ -1260,33 +1498,33 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           </button>
         </div>
 
-        {/* SECTION: ANALYTICS (100% REAL SQLITE METRICS) */}
+        {/* SECTION: ANALYTICS (100% REAL SQLITE METRICS & CHARTS) */}
         {activeSection === 'analytics' && (
           <div className="space-y-5">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
               {[
                 {
-                  label: 'Gross Store Revenue (Live DB)',
-                  value: `$${(overview?.metrics.totalRevenue || 0).toFixed(2)}`,
-                  sub: `${overview?.metrics.totalOrders || 0} orders (${overview?.metrics.deliveredCount || 0} delivered)`,
+                  label: 'Total Store Revenue',
+                  value: formatNaira(overview?.metrics.totalRevenue || 0),
+                  sub: `${overview?.metrics.totalOrders || 0} total orders · +${formatNaira(overview?.metrics.totalPlatformShare || 0)} share`,
                   icon: TrendingUp,
                 },
                 {
-                  label: `Platform Share (${settings.platformCommissionPct}%)`,
-                  value: `$${(overview?.metrics.totalPlatformShare || 0).toFixed(2)}`,
-                  sub: 'Verified SQLite marketplace share',
-                  icon: BarChart3,
+                  label: 'Orders Status Breakdown',
+                  value: `${orders.filter((o) => o.status === 'Pending Confirmation').length} Pending`,
+                  sub: `${overview?.metrics.deliveredCount || 0} completed · ${orders.filter((o) => o.status === 'Cancelled').length} cancelled`,
+                  icon: ShoppingBag,
                 },
                 {
-                  label: 'Active Vendors & Affiliates',
-                  value: `${overview?.metrics.activeVendors || 0} Sellers`,
-                  sub: `$${(overview?.metrics.affiliateFeesCollected || 0).toFixed(2)} activation fees collected`,
+                  label: 'Registered Customers & Sellers',
+                  value: `${accounts.length} Users`,
+                  sub: `${overview?.metrics.activeVendors || 0} active vendors · ${formatNaira(overview?.metrics.affiliateFeesCollected || 0)} affiliate fees`,
                   icon: Users,
                 },
                 {
-                  label: 'Live Catalog & Flash Sales',
-                  value: `${products.length} Items`,
-                  sub: `${products.filter((p) => p.isFlashSale).length} live in Flash Sales`,
+                  label: 'Catalog & Low-Stock Monitor',
+                  value: `${products.length} Products`,
+                  sub: `${products.filter((p) => p.stock <= 5).length} low stock (≤5) · ${products.filter((p) => p.isFlashSale).length} in Flash Sales`,
                   icon: Package,
                 },
               ].map((kpi) => {
@@ -1309,10 +1547,74 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               })}
             </div>
 
+            {/* Category Revenue & Best-Selling Products Charts */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="rounded-xl border border-white/10 bg-[#0a1d4e] p-5 shadow space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-base font-semibold text-white">
+                    Category Catalog &amp; Revenue Distribution
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('revenue')}
+                    className="text-xs font-bold text-[#ff9d52] hover:underline"
+                  >
+                    Full Financial Ledger →
+                  </button>
+                </div>
+                <div className="space-y-2.5 text-xs">
+                  {categoryCounts.slice(0, 6).map(([cat, count]) => {
+                    const pct = Math.min(100, Math.round((count / Math.max(1, products.length)) * 100));
+                    return (
+                      <div key={cat} className="space-y-1">
+                        <div className="flex justify-between text-slate-200">
+                          <span className="font-semibold">{cat}</span>
+                          <span className="font-mono-num text-[#ff9d52]">{count} items ({pct}%)</span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-[#061233] overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-[#ff6b00] to-[#ff9d52]"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-white/10 bg-[#0a1d4e] p-5 shadow space-y-3">
+                <h2 className="font-display text-base font-semibold text-white">
+                  Best-Selling &amp; Top Rated Products
+                </h2>
+                <div className="space-y-2 text-xs">
+                  {[...products]
+                    .sort((a, b) => (b.salesCount || b.reviewCount) - (a.salesCount || a.reviewCount))
+                    .slice(0, 5)
+                    .map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#061233] px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white truncate">{p.name}</div>
+                          <div className="text-[11px] text-slate-400">
+                            {p.category} · {p.reviewCount} reviews · {p.stock} left
+                          </div>
+                        </div>
+                        <span className="font-mono-num font-bold text-[#ff9d52] shrink-0">
+                          {formatNaira(p.price)}
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <div className="rounded-xl border border-white/10 bg-[#0a1d4e] p-5 shadow space-y-3">
                 <h2 className="font-display text-base font-semibold text-white">
-                  Latest Marketplace Orders
+                  Recent Orders &amp; Transactions
                 </h2>
                 <div className="space-y-2.5">
                   {orders.slice(0, 6).map((o) => (
@@ -1325,9 +1627,9 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                         <span className="text-white font-medium">{o.customerName}</span> ({o.kogiZone})
                       </div>
                       <div className="flex items-center gap-3 tabular-nums">
-                        <span className="text-slate-200">${o.total.toFixed(2)}</span>
+                        <span className="text-slate-200">{formatNaira(o.total)}</span>
                         <span className="text-emerald-400 font-semibold">
-                          +${o.platformShareTotal.toFixed(2)}
+                          +{formatNaira(o.platformShareTotal)}
                         </span>
                         <span className="rounded bg-white/10 px-2 py-0.5 text-[10px]">
                           {o.status}
@@ -1343,6 +1645,16 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   Action Queues Requiring Owner Review
                 </h2>
                 <div className="grid grid-cols-2 gap-3 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('payments')}
+                    className="rounded-xl border border-white/10 bg-[#061233] p-4 text-left"
+                  >
+                    <div className="text-slate-300">Bank Transfer Proofs</div>
+                    <div className="mt-1 font-mono-num text-xl font-bold text-[#ff9d52]">
+                      {orders.filter((o) => !o.paymentVerified && (o.paymentMethod === 'Bank Transfer (Admin Verification)' || o.paymentStatus === 'pending_verification')).length} Pending
+                    </div>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setActiveSection('vendors')}
@@ -1361,16 +1673,6 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                     <div className="text-slate-300">Withdrawal Requests</div>
                     <div className="mt-1 font-mono-num text-xl font-bold text-[#ff9d52]">
                       {pendingWithdrawals.length} Pending
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveSection('ads')}
-                    className="rounded-xl border border-white/10 bg-[#061233] p-4 text-left"
-                  >
-                    <div className="text-slate-300">Sponsored Ad Campaigns</div>
-                    <div className="mt-1 font-mono-num text-xl font-bold text-[#ff9d52]">
-                      {pendingAds.length} Pending
                     </div>
                   </button>
                   <button
@@ -1398,14 +1700,14 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               </div>
 
               <div className="space-y-2.5 border-b border-white/10 pb-5">
-                <h2 className="text-sm font-semibold text-white">Multi Range</h2>
+                <h2 className="text-sm font-semibold text-white">Price Brackets</h2>
                 <div className="space-y-2 text-xs text-slate-200">
                   {[
-                    { id: 'under10', label: '$10' },
-                    { id: '10to100', label: '$10-$100' },
-                    { id: '100to500', label: '$100-$500' },
-                    { id: 'over500', label: '$500+' },
-                    { id: 'all', label: 'All' },
+                    { id: 'under5k', label: 'Under ₦5,000' },
+                    { id: '5kto25k', label: '₦5,000 – ₦25,000' },
+                    { id: '25kto100k', label: '₦25,000 – ₦100,000' },
+                    { id: 'over100k', label: '₦100,000+' },
+                    { id: 'all', label: 'All Prices' },
                   ].map((opt) => (
                     <label
                       key={opt.id}
@@ -1431,14 +1733,14 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-white">Price Ceiling</h2>
                   <span className="font-mono-num text-xs font-semibold text-[#ff9d52]">
-                    $1 - ${maxPriceSlider}
+                    ₦0 – {formatNaira(maxPriceSlider)}
                   </span>
                 </div>
                 <input
                   type="range"
-                  min={25}
-                  max={3000}
-                  step={25}
+                  min={5000}
+                  max={2000000}
+                  step={5000}
                   value={maxPriceSlider}
                   onChange={(e) => {
                     setMaxPriceSlider(Number(e.target.value));
@@ -1669,7 +1971,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                                 <Star className="h-3 w-3 fill-current" />
                               </span>
                               <span className="font-mono-num text-base font-bold text-white">
-                                ${product.price}
+                                {formatNaira(product.price)}
                               </span>
                             </div>
 
@@ -1746,7 +2048,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                       <div className="sm:w-48 shrink-0 border-t sm:border-t-0 sm:border-l border-white/10 p-4 flex flex-col justify-between gap-3">
                         <div className="text-center">
                           <div className="font-mono-num text-xl font-bold text-white">
-                            ${product.price}
+                            {formatNaira(product.price)}
                           </div>
                           <div className="text-[11px] text-emerald-400 tabular-nums">
                             {product.stock} in stock
@@ -1844,8 +2146,13 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               <tbody className="divide-y divide-white/10">
                 {orders.map((order) => (
                   <tr key={order.id} className="hover:bg-white/[0.03]">
-                    <td className="py-3.5 pr-4 font-mono-num font-semibold text-[#ff9d52]">
-                      #{order.id}
+                    <td className="py-3.5 pr-4">
+                      <div className="font-mono-num font-semibold text-[#ff9d52]">#{order.id}</div>
+                      {order.trackingCode && (
+                        <div className="font-mono-num text-[10px] text-emerald-400">
+                          {order.trackingCode}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3.5 pr-4">
                       <div className="font-medium text-white">{order.customerName}</div>
@@ -1855,15 +2162,23 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                     </td>
                     <td className="py-3.5 pr-4 text-slate-200">
                       <div>{order.paymentMethod}</div>
-                      <div className="text-[10px] text-emerald-400 uppercase">
-                        {order.paymentStatus || 'pending'}
+                      <div
+                        className={`text-[10px] font-bold uppercase ${
+                          order.paymentVerified
+                            ? 'text-emerald-400'
+                            : order.paymentStatus === 'pending_verification'
+                              ? 'text-amber-300'
+                              : 'text-slate-300'
+                        }`}
+                      >
+                        {order.paymentVerified ? 'Verified Paid' : order.paymentStatus || 'pending'}
                       </div>
                     </td>
                     <td className="py-3.5 pr-4 text-right font-mono-num font-semibold text-white">
-                      ${order.total.toFixed(2)}
+                      {formatNaira(order.total)}
                     </td>
                     <td className="py-3.5 pr-4 text-right font-mono-num font-semibold text-emerald-400">
-                      +${order.platformShareTotal.toFixed(2)}
+                      +{formatNaira(order.platformShareTotal)}
                     </td>
                     <td className="py-3.5 pr-4 font-mono-num text-[#ff9d52]">
                       {order.deliveryOtp || '—'}
@@ -1884,24 +2199,46 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                       </select>
                     </td>
                     <td className="py-3.5 pl-4">
-                      {order.status !== 'Cancelled' && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleAdminAction(
-                              () =>
-                                apiRequest(`/api/admin/refunds/${order.id}`, {
-                                  method: 'POST',
-                                  useAdminToken: true,
-                                }),
-                              `Order #${order.id} cancelled / refunded.`
-                            )
-                          }
-                          className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-200"
-                        >
-                          Refund
-                        </button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(!order.trackingCode || order.status === 'Pending Confirmation') &&
+                          order.status !== 'Cancelled' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleAdminAction(
+                                  () =>
+                                    apiRequest(`/api/admin/orders/${order.id}/confirm`, {
+                                      method: 'POST',
+                                      useAdminToken: true,
+                                    }),
+                                  `Order #${order.id} confirmed & tracking reference issued!`
+                                )
+                              }
+                              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white"
+                            >
+                              Confirm
+                            </button>
+                          )}
+                        <OrderInvoiceButton order={order} onToast={onToast} />
+                        {order.status !== 'Cancelled' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAdminAction(
+                                () =>
+                                  apiRequest(`/api/admin/refunds/${order.id}`, {
+                                    method: 'POST',
+                                    useAdminToken: true,
+                                  }),
+                                `Order #${order.id} cancelled / refunded.`
+                              )
+                            }
+                            className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-200"
+                          >
+                            Refund
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -2026,7 +2363,9 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                       <div>
                         <div className="font-semibold text-white">
                           {wd.seller_name} ·{' '}
-                          <span className="font-mono-num text-[#ff9d52]">${wd.amount.toFixed(2)}</span>
+                          <span className="font-mono-num text-[#ff9d52]">
+                            {formatNaira(wd.amount)}
+                          </span>
                         </div>
                         <div className="text-slate-300">Bank / Payout: {wd.bank_details}</div>
                       </div>
@@ -2100,7 +2439,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                       <td className="py-2.5 pr-3 capitalize">{t.type.replace('_', ' ')}</td>
                       <td className="py-2.5 pr-3 uppercase text-slate-300">{t.gateway}</td>
                       <td className="py-2.5 pr-3 text-right font-mono-num text-white">
-                        ${t.amount.toFixed(2)}
+                        {formatNaira(t.amount)}
                       </td>
                       <td className="py-2.5 pl-3 text-emerald-400 uppercase">{t.status}</td>
                     </tr>
@@ -2133,7 +2472,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                         {ad.seller_name} · Product ID: <span className="text-[#ff9d52]">{ad.product_id}</span>
                       </div>
                       <div className="text-slate-300">
-                        Placement: {ad.placement} · Budget: ${ad.budget} · {ad.duration_days} days · Clicks: {ad.clicks}
+                        Placement: {ad.placement} · Budget: {formatNaira(ad.budget)} · {ad.duration_days} days · Clicks: {ad.clicks}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -2298,7 +2637,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                     <td className="py-3.5 pr-4">
                       {acc.affiliateFeePaid ? (
                         <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
-                          Paid (${settings.affiliateActivationFee})
+                          Paid ({formatNaira(settings.affiliateActivationFee)})
                         </span>
                       ) : (
                         <span className="rounded bg-[#ff6b00]/20 px-2 py-0.5 text-[11px] font-semibold text-[#ff9d52]">
@@ -2307,10 +2646,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                       )}
                     </td>
                     <td className="py-3.5 pr-4 text-right font-mono-num text-white">
-                      ${acc.affiliateEarnings.toFixed(2)}
+                      {formatNaira(acc.affiliateEarnings)}
                     </td>
                     <td className="py-3.5 pl-4 text-right font-mono-num text-emerald-400">
-                      ${acc.sellerEarnings.toFixed(2)}
+                      {formatNaira(acc.sellerEarnings)}
                     </td>
                   </tr>
                 ))}
@@ -2319,218 +2658,261 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           </div>
         )}
 
-        {/* SECTION: COMMISSION & VIP PACKAGES */}
+        {/* SECTION: COMMISSION, BANK ACCOUNT & VIP PACKAGES */}
         {activeSection === 'vip' && (
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleAdminAction(
-                  () =>
-                    apiRequest('/api/admin/settings', {
-                      method: 'PUT',
-                      useAdminToken: true,
-                      body: JSON.stringify({
-                        platformCommissionPct: Number(commPctInput),
-                        affiliateActivationFee: Number(affFeeInput),
-                        heroAnnouncement: heroMsgInput,
-                      }),
-                    }),
-                  'Platform commission & announcement saved.'
-                );
-              }}
-              className="rounded-xl border border-white/10 bg-[#0a1d4e] p-5 shadow space-y-4 text-xs"
-            >
-              <h2 className="font-display text-base font-semibold text-white">
-                Platform Commission &amp; Storefront Settings
-              </h2>
-              <div className="space-y-1">
-                <label className="text-slate-300">Platform Commission Percentage (%)</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={40}
-                  value={commPctInput}
-                  onChange={(e) => setCommPctInput(e.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#061233] px-3 py-2 text-white"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-slate-300">Affiliate Activation Fee ($)</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={affFeeInput}
-                  onChange={(e) => setAffFeeInput(e.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#061233] px-3 py-2 text-white"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-slate-300">Hero Banner Announcement</label>
-                <input
-                  type="text"
-                  value={heroMsgInput}
-                  onChange={(e) => setHeroMsgInput(e.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#061233] px-3 py-2 text-white"
-                />
-              </div>
-              <button
-                type="submit"
-                className="rounded-lg bg-[#ff6b00] px-5 py-2.5 font-bold text-white"
-              >
-                Save Platform Settings
-              </button>
-            </form>
-
-            <div className="rounded-xl border border-white/10 bg-[#0a1d4e] p-5 shadow space-y-4 text-xs">
-              <h2 className="font-display text-base font-semibold text-white">
-                VIP Membership Packages ({vipPackages.length})
-              </h2>
-              <div className="space-y-2">
-                {vipPackages.map((vp) => (
-                  <div
-                    key={vp.id}
-                    className="flex items-center justify-between rounded-lg border border-white/10 bg-[#061233] px-3 py-2"
-                  >
-                    <div>
-                      <div className="font-semibold text-white">{vp.name}</div>
-                      <div className="text-[11px] text-slate-300">{vp.benefits.join(' · ')}</div>
-                    </div>
-                    <span className="font-mono-num font-bold text-[#ff9d52]">
-                      ${vp.price.toFixed(2)} / {vp.durationDays}d
-                    </span>
-                  </div>
-                ))}
-              </div>
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   handleAdminAction(
                     () =>
-                      apiRequest('/api/admin/vip-packages', {
-                        method: 'POST',
+                      apiRequest('/api/admin/settings', {
+                        method: 'PUT',
                         useAdminToken: true,
                         body: JSON.stringify({
-                          name: vipName,
-                          price: Number(vipPrice),
-                          durationDays: Number(vipDays),
-                          benefits: vipBenefits.split(',').map((s) => s.trim()).filter(Boolean),
+                          platformCommissionPct: Number(commPctInput),
+                          affiliateActivationFee: Number(affFeeInput),
+                          heroAnnouncement: heroMsgInput,
+                          bankTransferBank: bankNameInput.trim(),
+                          bankTransferAccountName: bankAccNameInput.trim(),
+                          bankTransferAccountNumber: bankAccNumInput.trim(),
                         }),
                       }),
-                    'VIP Package created!'
+                    'Platform commission, bank details & announcement saved.'
                   );
                 }}
-                className="space-y-2 border-t border-white/10 pt-3"
+                className="rounded-xl border border-white/10 bg-[#0a1d4e] p-5 shadow space-y-4 text-xs"
               >
-                <div className="font-semibold text-white">Add Custom VIP Package</div>
-                <div className="grid grid-cols-3 gap-2">
+                <h2 className="font-display text-base font-semibold text-white">
+                  Platform Commission, Bank Transfer &amp; Storefront Settings
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-slate-300">Platform Commission Percentage (%)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={40}
+                      value={commPctInput}
+                      onChange={(e) => setCommPctInput(e.target.value)}
+                      className="w-full rounded-lg border border-white/15 bg-[#061233] px-3 py-2 text-white"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-slate-300">Affiliate Activation Fee (₦)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={affFeeInput}
+                      onChange={(e) => setAffFeeInput(e.target.value)}
+                      className="w-full rounded-lg border border-white/15 bg-[#061233] px-3 py-2 text-white"
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-slate-300">Hero Banner Announcement</label>
                   <input
                     type="text"
-                    value={vipName}
-                    onChange={(e) => setVipName(e.target.value)}
-                    placeholder="Package name"
-                    className="col-span-2 rounded-lg border border-white/15 bg-[#061233] px-2.5 py-1.5 text-white"
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={vipPrice}
-                    onChange={(e) => setVipPrice(e.target.value)}
-                    placeholder="Price"
-                    className="rounded-lg border border-white/15 bg-[#061233] px-2.5 py-1.5 text-white"
+                    value={heroMsgInput}
+                    onChange={(e) => setHeroMsgInput(e.target.value)}
+                    className="w-full rounded-lg border border-white/15 bg-[#061233] px-3 py-2 text-white"
                   />
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <input
-                    type="number"
-                    value={vipDays}
-                    onChange={(e) => setVipDays(e.target.value)}
-                    placeholder="Days"
-                    className="rounded-lg border border-white/15 bg-[#061233] px-2.5 py-1.5 text-white"
-                  />
-                  <input
-                    type="text"
-                    value={vipBenefits}
-                    onChange={(e) => setVipBenefits(e.target.value)}
-                    placeholder="Comma-separated benefits"
-                    className="col-span-2 rounded-lg border border-white/15 bg-[#061233] px-2.5 py-1.5 text-white"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 border-t border-white/10 pt-3">
+                  <div className="space-y-1">
+                    <label className="text-slate-300">Bank Name</label>
+                    <input
+                      type="text"
+                      value={bankNameInput}
+                      onChange={(e) => setBankNameInput(e.target.value)}
+                      className="w-full rounded-lg border border-white/15 bg-[#061233] px-3 py-2 text-white"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-slate-300">Account Name</label>
+                    <input
+                      type="text"
+                      value={bankAccNameInput}
+                      onChange={(e) => setBankAccNameInput(e.target.value)}
+                      className="w-full rounded-lg border border-white/15 bg-[#061233] px-3 py-2 text-white"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-slate-300">Account Number</label>
+                    <input
+                      type="text"
+                      value={bankAccNumInput}
+                      onChange={(e) => setBankAccNumInput(e.target.value)}
+                      className="w-full rounded-lg border border-white/15 bg-[#061233] px-3 py-2 font-mono-num text-white"
+                    />
+                  </div>
                 </div>
-                <button type="submit" className="rounded-lg bg-[#ff6b00] px-4 py-2 font-bold text-white">
-                  Add VIP Tier
+                <button
+                  type="submit"
+                  className="rounded-lg bg-[#ff6b00] px-5 py-2.5 font-bold text-white"
+                >
+                  Save Platform Settings
                 </button>
               </form>
+
+              <div className="rounded-xl border border-white/10 bg-[#0a1d4e] p-5 shadow space-y-4 text-xs">
+                <h2 className="font-display text-base font-semibold text-white">
+                  VIP Membership Packages ({vipPackages.length})
+                </h2>
+                <div className="space-y-2">
+                  {vipPackages.map((vp) => (
+                    <div
+                      key={vp.id}
+                      className="flex items-center justify-between rounded-lg border border-white/10 bg-[#061233] px-3 py-2"
+                    >
+                      <div>
+                        <div className="font-semibold text-white">{vp.name}</div>
+                        <div className="text-[11px] text-slate-300">{vp.benefits.join(' · ')}</div>
+                      </div>
+                      <span className="font-mono-num font-bold text-[#ff9d52]">
+                        {formatNaira(vp.price)} / {vp.durationDays}d
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleAdminAction(
+                      () =>
+                        apiRequest('/api/admin/vip-packages', {
+                          method: 'POST',
+                          useAdminToken: true,
+                          body: JSON.stringify({
+                            name: vipName,
+                            price: Number(vipPrice),
+                            durationDays: Number(vipDays),
+                            benefits: vipBenefits.split(',').map((s) => s.trim()).filter(Boolean),
+                          }),
+                        }),
+                      'VIP Package created!'
+                    );
+                  }}
+                  className="space-y-2 border-t border-white/10 pt-3"
+                >
+                  <div className="font-semibold text-white">Add Custom VIP Package</div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={vipName}
+                      onChange={(e) => setVipName(e.target.value)}
+                      placeholder="Package name"
+                      className="col-span-2 rounded-lg border border-white/15 bg-[#061233] px-2.5 py-1.5 text-white"
+                    />
+                    <input
+                      type="number"
+                      step="1"
+                      value={vipPrice}
+                      onChange={(e) => setVipPrice(e.target.value)}
+                      placeholder="Price (₦)"
+                      className="rounded-lg border border-white/15 bg-[#061233] px-2.5 py-1.5 text-white"
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="number"
+                      value={vipDays}
+                      onChange={(e) => setVipDays(e.target.value)}
+                      placeholder="Days"
+                      className="rounded-lg border border-white/15 bg-[#061233] px-2.5 py-1.5 text-white"
+                    />
+                    <input
+                      type="text"
+                      value={vipBenefits}
+                      onChange={(e) => setVipBenefits(e.target.value)}
+                      placeholder="Comma-separated benefits"
+                      className="col-span-2 rounded-lg border border-white/15 bg-[#061233] px-2.5 py-1.5 text-white"
+                    />
+                  </div>
+                  <button type="submit" className="rounded-lg bg-[#ff6b00] px-4 py-2 font-bold text-white">
+                    Add VIP Tier
+                  </button>
+                </form>
+              </div>
             </div>
+            <AdminRevenueChargesView
+              onRefreshBootstrap={onRefreshBootstrap}
+              onToast={onToast}
+            />
           </div>
         )}
 
-        {/* SECTION: EMAIL DELIVERY LOGS */}
+        {/* SECTION: EMAIL DELIVERY LOGS & CAMPAIGNS */}
         {activeSection === 'email-logs' && (
-          <div className="rounded-xl border border-white/10 bg-[#0a1d4e] p-5 shadow space-y-4 overflow-x-auto">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-base font-semibold text-white">
-                Transactional Email Dispatch Logs
-              </h2>
-              <span className="text-xs text-slate-300">
-                Provider: {configStatus.resendConfigured ? 'Resend Configured' : 'RESEND_API_KEY not configured'}
-              </span>
-            </div>
-            <table className="w-full text-left text-xs min-w-[700px]">
-              <thead className="border-b border-white/15 text-slate-300 uppercase">
-                <tr>
-                  <th className="py-2 pr-3">Recipient</th>
-                  <th className="py-2 pr-3">Subject</th>
-                  <th className="py-2 pr-3">Template</th>
-                  <th className="py-2 pr-3">Status</th>
-                  <th className="py-2 pl-3">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/10">
-                {(overview?.emailLogs || []).map((log) => (
-                  <tr key={log.id}>
-                    <td className="py-2.5 pr-3 text-white">{log.recipient || log.recipient_email || '—'}</td>
-                    <td className="py-2.5 pr-3 text-slate-200">{log.subject}</td>
-                    <td className="py-2.5 pr-3 text-slate-400">{log.template}</td>
-                    <td className="py-2.5 pr-3">
-                      <span
-                        className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
-                          log.status === 'sent'
-                            ? 'bg-emerald-500/20 text-emerald-300'
-                            : 'bg-amber-500/20 text-amber-200'
-                        }`}
-                      >
-                        {log.status}
-                      </span>
-                      {log.error_message && (
-                        <div className="text-[10px] text-rose-300 mt-0.5 max-w-xs truncate">
-                          {log.error_message}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-2.5 pl-3">
-                      {log.status !== 'sent' && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleAdminAction(
-                              () =>
-                                apiRequest(`/api/admin/emails/${log.id}/retry`, {
-                                  method: 'POST',
-                                  useAdminToken: true,
-                                }),
-                              'Email retry attempted.'
-                            )
-                          }
-                          className="rounded-lg bg-[#ff6b00] px-2.5 py-1 text-[11px] font-bold text-white"
-                        >
-                          Retry Send
-                        </button>
-                      )}
-                    </td>
+          <div className="space-y-5">
+            <div className="rounded-xl border border-white/10 bg-[#0a1d4e] p-5 shadow space-y-4 overflow-x-auto">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-base font-semibold text-white">
+                  Transactional Email Dispatch Logs
+                </h2>
+                <span className="text-xs text-slate-300">
+                  Provider: {configStatus.resendConfigured ? 'Resend Configured' : 'RESEND_API_KEY not configured'}
+                </span>
+              </div>
+              <table className="w-full text-left text-xs min-w-[700px]">
+                <thead className="border-b border-white/15 text-slate-300 uppercase">
+                  <tr>
+                    <th className="py-2 pr-3">Recipient</th>
+                    <th className="py-2 pr-3">Subject</th>
+                    <th className="py-2 pr-3">Template</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2 pl-3">Action</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-white/10">
+                  {(overview?.emailLogs || []).map((log) => (
+                    <tr key={log.id}>
+                      <td className="py-2.5 pr-3 text-white">{log.recipient || log.recipient_email || '—'}</td>
+                      <td className="py-2.5 pr-3 text-slate-200">{log.subject}</td>
+                      <td className="py-2.5 pr-3 text-slate-400">{log.template}</td>
+                      <td className="py-2.5 pr-3">
+                        <span
+                          className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            log.status === 'sent'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-amber-500/20 text-amber-200'
+                          }`}
+                        >
+                          {log.status}
+                        </span>
+                        {log.error_message && (
+                          <div className="text-[10px] text-rose-300 mt-0.5 max-w-xs truncate">
+                            {log.error_message}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 pl-3">
+                        {log.status !== 'sent' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAdminAction(
+                                () =>
+                                  apiRequest(`/api/admin/emails/${log.id}/retry`, {
+                                    method: 'POST',
+                                    useAdminToken: true,
+                                  }),
+                                'Email retry attempted.'
+                              )
+                            }
+                            className="rounded-lg bg-[#ff6b00] px-2.5 py-1 text-[11px] font-bold text-white"
+                          >
+                            Retry Send
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <AdminEmailCampaignsView onToast={onToast} />
           </div>
         )}
 
@@ -3028,7 +3410,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                       )}
                     </div>
                     <span className="font-mono-num text-xs font-semibold text-emerald-400">
-                      Owner Share: +${msg.platformShare.toFixed(2)}
+                      Owner Share: +{formatNaira(msg.platformShare)}
                     </span>
                   </div>
                   <div className="text-sm font-medium text-white">{msg.summary}</div>
@@ -3191,6 +3573,158 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
             </div>
           </div>
         )}
+
+        {/* SECTION: CATEGORIES & SUBCATEGORIES */}
+        {activeSection === 'categories' && (
+          <AdminCategoriesManager
+            categories={categories}
+            onRefreshBootstrap={onRefreshBootstrap}
+            onToast={onToast}
+          />
+        )}
+
+        {/* SECTION: LOW STOCK & INVENTORY ALERTS */}
+        {activeSection === 'inventory' && (
+          <div className="rounded-xl border border-white/10 bg-[#0a1d4e] p-5 shadow space-y-4 overflow-x-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-base font-bold text-white">
+                  Inventory &amp; Low-Stock Alert Monitor
+                </h2>
+                <p className="text-xs text-slate-300">
+                  Products with 5 or fewer units remaining appear first for rapid restocking.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={openAddProductModal}
+                className="rounded-lg bg-[#ff6b00] px-3.5 py-2 text-xs font-bold text-white"
+              >
+                + Add Product
+              </button>
+            </div>
+            <table className="w-full text-left text-xs min-w-[700px]">
+              <thead className="border-b border-white/15 text-slate-300 uppercase">
+                <tr>
+                  <th className="py-2 pr-3">Product &amp; SKU</th>
+                  <th className="py-2 pr-3">Category</th>
+                  <th className="py-2 pr-3">Price</th>
+                  <th className="py-2 pr-3">Stock</th>
+                  <th className="py-2 pl-3">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/10">
+                {[...products]
+                  .sort((a, b) => a.stock - b.stock)
+                  .map((p) => (
+                    <tr key={p.id}>
+                      <td className="py-2.5 pr-3">
+                        <div className="font-semibold text-white">{p.name}</div>
+                        <div className="font-mono-num text-[10px] text-slate-400">
+                          {p.sku || p.id}
+                        </div>
+                      </td>
+                      <td className="py-2.5 pr-3 text-slate-300">{p.category}</td>
+                      <td className="py-2.5 pr-3 font-mono-num font-bold text-white">
+                        {formatNaira(p.price)}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <span
+                          className={`rounded px-2 py-0.5 font-mono-num font-bold ${
+                            p.stock === 0
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : p.stock <= 5
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : 'bg-emerald-500/20 text-emerald-300'
+                          }`}
+                        >
+                          {p.stock} units
+                        </span>
+                      </td>
+                      <td className="py-2.5 pl-3 flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditProductModal(p)}
+                          className="rounded-lg border border-white/15 bg-[#061233] px-2.5 py-1 font-semibold text-white"
+                        >
+                          Restock / Edit
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* SECTION: BANK TRANSFER PAYMENT VERIFICATION */}
+        {activeSection === 'payments' && (
+          <AdminBankPaymentsView
+            orders={orders}
+            onRefreshBootstrap={onRefreshBootstrap}
+            onToast={onToast}
+          />
+        )}
+
+        {/* SECTION: TRACKING & COURIERS */}
+        {activeSection === 'delivery' && (
+          <AdminDeliveryControlView
+            suborders={suborders}
+            onRefreshBootstrap={onRefreshBootstrap}
+            onToast={onToast}
+          />
+        )}
+
+        {/* SECTION: REVENUE REPORTS & ANALYTICS */}
+        {activeSection === 'revenue' && <AdminRevenueAnalyticsView onToast={onToast} />}
+
+        {/* SECTION: HOMEPAGE CMS */}
+        {activeSection === 'homepage' && (
+          <AdminHomepageSectionsManager
+            sections={homepageSections}
+            onRefreshBootstrap={onRefreshBootstrap}
+            onToast={onToast}
+          />
+        )}
+
+        {/* SECTION: FLASH SALES, PROMOTIONS & COUPONS */}
+        {(activeSection === 'promotions' || activeSection === 'coupons') && (
+          <AdminPromotionsManager
+            promotions={promotions}
+            categories={categories}
+            onRefreshBootstrap={onRefreshBootstrap}
+            onToast={onToast}
+          />
+        )}
+
+        {/* SECTION: BANNERS & POPUPS */}
+        {activeSection === 'announcements' && (
+          <AdminAnnouncementsView
+            onRefreshBootstrap={onRefreshBootstrap}
+            onToast={onToast}
+          />
+        )}
+
+        {/* SECTION: AD BANNERS & INTEGRATIONS */}
+        {activeSection === 'marketing' && (
+          <AdminMarketingAdsView
+            onRefreshBootstrap={onRefreshBootstrap}
+            onToast={onToast}
+          />
+        )}
+
+        {/* SECTION: CUSTOMER REVIEWS MODERATION */}
+        {activeSection === 'reviews' && (
+          <AdminReviewsSupportNewsletterView mode="reviews" onToast={onToast} />
+        )}
+
+        {/* SECTION: SUPPORT TICKETS & NEWSLETTER */}
+        {activeSection === 'support' && (
+          <AdminReviewsSupportNewsletterView mode="support" onToast={onToast} />
+        )}
+
+        {/* SECTION: MULTIPLE ADMIN ACCOUNTS & ROLES */}
+        {activeSection === 'staff' && <AdminStaffRolesView onToast={onToast} />}
       </div>
 
       {/* Add / Edit Product Modal */}
@@ -3198,7 +3732,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#040c24]/80 p-4 backdrop-blur-xs">
           <form
             onSubmit={handleSaveProductSubmit}
-            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-white/15 bg-[#0a1d4e] p-6 shadow-2xl space-y-4"
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-white/15 bg-[#0a1d4e] p-6 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between border-b border-white/15 pb-3">
               <h3 className="font-display text-lg font-bold text-white">
@@ -3236,23 +3770,76 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-slate-200">Category</label>
+                <label className="text-xs font-medium text-slate-200">SKU</label>
                 <input
                   type="text"
-                  value={formState.category}
-                  onChange={(e) => setFormState((s) => ({ ...s, category: e.target.value }))}
+                  value={formState.sku}
+                  onChange={(e) => setFormState((s) => ({ ...s, sku: e.target.value }))}
+                  placeholder="MS-1001"
+                  className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 font-mono-num text-sm text-white focus:border-[#ff6b00] focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-200">Department / Category</label>
+                {categories.length > 0 ? (
+                  <select
+                    value={formState.category}
+                    onChange={(e) => setFormState((s) => ({ ...s, category: e.target.value }))}
+                    className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-sm text-white focus:border-[#ff6b00] focus:outline-none"
+                  >
+                    {categories
+                      .filter((c) => !c.parentId)
+                      .map((c) => (
+                        <option key={c.id} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    {!categories.some((c) => c.name === formState.category) && (
+                      <option value={formState.category}>{formState.category}</option>
+                    )}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={formState.category}
+                    onChange={(e) => setFormState((s) => ({ ...s, category: e.target.value }))}
+                    className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-sm text-white focus:border-[#ff6b00] focus:outline-none"
+                  />
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-200">Subcategory</label>
+                <input
+                  type="text"
+                  value={formState.subcategory}
+                  onChange={(e) => setFormState((s) => ({ ...s, subcategory: e.target.value }))}
+                  placeholder="e.g. Wireless Audio"
                   className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-sm text-white focus:border-[#ff6b00] focus:outline-none"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-slate-200">Price ($)</label>
+                <label className="text-xs font-medium text-slate-200">Selling Price (₦)</label>
                 <input
                   type="number"
                   min={1}
                   required
                   value={formState.price}
                   onChange={(e) => setFormState((s) => ({ ...s, price: e.target.value }))}
+                  className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-sm text-white focus:border-[#ff6b00] focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-200">Original Price (₦, optional)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={formState.originalPrice}
+                  onChange={(e) => setFormState((s) => ({ ...s, originalPrice: e.target.value }))}
+                  placeholder="For strike-through discount %"
                   className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-sm text-white focus:border-[#ff6b00] focus:outline-none"
                 />
               </div>
@@ -3269,9 +3856,28 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 />
               </div>
 
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-200">Availability</label>
+                <select
+                  value={formState.availability}
+                  onChange={(e) =>
+                    setFormState((s) => ({
+                      ...s,
+                      availability: e.target.value as typeof formState.availability,
+                    }))
+                  }
+                  className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-sm text-white"
+                >
+                  <option value="in_stock">In Stock</option>
+                  <option value="low_stock">Low Stock</option>
+                  <option value="out_of_stock">Out of Stock</option>
+                  <option value="preorder">Pre-Order</option>
+                </select>
+              </div>
+
               {isNewProduct && (
                 <>
-                  <div className="sm:col-span-2 space-y-1">
+                  <div className="space-y-1">
                     <label className="text-xs font-medium text-slate-200">Studio Photo Preset</label>
                     <select
                       value={formState.imageUrl}
@@ -3285,10 +3891,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                       ))}
                     </select>
                   </div>
-                  <div className="sm:col-span-2">
-                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-slate-200">
+                  <div className="flex items-end">
+                    <label className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-slate-200">
                       <Upload className="h-3.5 w-3.5 text-[#ff6b00]" />
-                      <span>{formState.imageDataUrl ? 'Custom Photo Loaded' : 'Or Upload Custom Product Photo'}</span>
+                      <span>{formState.imageDataUrl ? 'Custom Photo Loaded' : 'Upload Main Photo'}</span>
                       <input
                         type="file"
                         accept="image/*"
@@ -3300,7 +3906,87 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 </>
               )}
 
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-2 space-y-1">
+                <label className="text-xs font-medium text-slate-200">
+                  Additional Gallery Image URLs (comma-separated)
+                </label>
+                <input
+                  type="text"
+                  value={formState.extraImagesText}
+                  onChange={(e) => setFormState((s) => ({ ...s, extraImagesText: e.target.value }))}
+                  placeholder="https://..., https://..."
+                  className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-200">Product Video URL (MP4 / Embed)</label>
+                <input
+                  type="text"
+                  value={formState.videoUrl}
+                  onChange={(e) => setFormState((s) => ({ ...s, videoUrl: e.target.value }))}
+                  placeholder="https://..."
+                  className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-200">Shipping Information</label>
+                <input
+                  type="text"
+                  value={formState.shippingInfo}
+                  onChange={(e) => setFormState((s) => ({ ...s, shippingInfo: e.target.value }))}
+                  className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-200">Colors (comma-separated)</label>
+                <input
+                  type="text"
+                  value={formState.colorsText}
+                  onChange={(e) => setFormState((s) => ({ ...s, colorsText: e.target.value }))}
+                  placeholder="Black, Navy, Orange"
+                  className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-200">Sizes (comma-separated)</label>
+                <input
+                  type="text"
+                  value={formState.sizesText}
+                  onChange={(e) => setFormState((s) => ({ ...s, sizesText: e.target.value }))}
+                  placeholder="S, M, L, XL or 128GB, 256GB"
+                  className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+                />
+              </div>
+
+              <div className="sm:col-span-2 space-y-1">
+                <label className="text-xs font-medium text-slate-200">Tags (comma-separated)</label>
+                <input
+                  type="text"
+                  value={formState.tagsText}
+                  onChange={(e) => setFormState((s) => ({ ...s, tagsText: e.target.value }))}
+                  placeholder="trending, best_selling, new_arrival, official_store"
+                  className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+                />
+              </div>
+
+              <div className="sm:col-span-2 space-y-1">
+                <label className="text-xs font-medium text-slate-200">
+                  Technical Specifications (one per line: Key: Value)
+                </label>
+                <textarea
+                  rows={2}
+                  value={formState.specsText}
+                  onChange={(e) => setFormState((s) => ({ ...s, specsText: e.target.value }))}
+                  placeholder={"Battery: 5000mAh\nWarranty: 12 Months Mega Care"}
+                  className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+                />
+              </div>
+
+              <div className="sm:col-span-2 flex flex-wrap gap-5">
                 <label className="flex items-center gap-2 text-xs text-[#ff9d52] cursor-pointer">
                   <input
                     type="checkbox"
@@ -3310,12 +3996,23 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                     }
                     className="h-4 w-4 accent-[#ff6b00]"
                   />
-                  <span>Feature in Flash Sales Marquee</span>
+                  <span>Feature in Flash Sales</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs text-emerald-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formState.isSponsored}
+                    onChange={(e) =>
+                      setFormState((s) => ({ ...s, isSponsored: e.target.checked }))
+                    }
+                    className="h-4 w-4 accent-[#ff6b00]"
+                  />
+                  <span>Mark as Sponsored Spotlight</span>
                 </label>
               </div>
 
               <div className="sm:col-span-2 space-y-1">
-                <label className="text-xs font-medium text-slate-200">Description</label>
+                <label className="text-xs font-medium text-slate-200">Full Description</label>
                 <textarea
                   rows={2}
                   value={formState.description}

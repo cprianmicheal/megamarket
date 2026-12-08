@@ -84,6 +84,8 @@ interface DbUserRow {
   email_opt_out?: number;
   unsubscribe_token?: string;
   affiliate_tier?: string;
+  admin_role?: string;
+  admin_permissions_json?: string;
   created_at: string;
 }
 
@@ -138,6 +140,8 @@ function serializeUser(u: DbUserRow) {
     vipExpiresAt: u.vip_expires_at || undefined,
     birthdayClaimed: Boolean(u.birthday_claimed),
     aiPrivacyConsent: Boolean(u.ai_privacy_consent),
+    adminRole: u.admin_role || (u.id === 'owner' ? 'super_admin' : ''),
+    adminPermissions: safeJsonParse<string[]>(u.admin_permissions_json, u.id === 'owner' ? ['*'] : []),
     createdAt: u.created_at,
   };
 }
@@ -199,11 +203,36 @@ function requireUser(req: AuthedRequest, res: Response, next: NextFunction): voi
 }
 
 function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
-  if (!req.isAdminSession) {
-    res.status(403).json({ error: 'Owner console authentication required.' });
+  const hasAdminRole = Boolean(req.authUser && (req.authUser.id === 'owner' || req.authUser.admin_role));
+  if (!req.isAdminSession || !hasAdminRole) {
+    res.status(403).json({ error: 'Administrator console authentication required.' });
     return;
   }
   next();
+}
+
+function triggerLowStockAlertsIfNeeded(productId: string, name: string, sellerId: string, stock: number): void {
+  if (stock > 5) return;
+  const nextAvail = stock <= 0 ? 'out_of_stock' : 'low_stock';
+  try {
+    db.prepare('UPDATE products SET availability = ? WHERE id = ?').run(nextAvail, productId);
+  } catch {}
+  const title = stock <= 0 ? `Out of Stock Alert: ${name}` : `Low Stock Alert (${stock} left): ${name}`;
+  const msg = stock <= 0
+    ? `${name} has sold out (0 remaining). Restock immediately.`
+    : `${name} now has only ${stock} unit(s) remaining in inventory.`;
+  const recipients = sellerId && sellerId !== 'owner' ? ['owner', sellerId] : ['owner'];
+  for (const recipientId of recipients) {
+    createUserNotification(db, wsHub, {
+      userId: recipientId,
+      roleScope: recipientId === 'owner' ? 'admin' : 'seller',
+      title,
+      message: msg,
+      type: 'warning',
+      linkTab: recipientId === 'owner' ? undefined : 'seller-hub',
+      relatedId: productId,
+    });
+  }
 }
 
 function createSessionForUser(userId: string, isAdmin = false): string {
@@ -221,22 +250,42 @@ function logAudit(actorId: string, actorEmail: string, action: string, details: 
   ).run(`aud-${Date.now()}-${Math.floor(Math.random() * 9999)}`, actorId, actorEmail, action, details, new Date().toISOString());
 }
 
+function safeJsonParse<T>(raw: unknown, fallback: T): T {
+  try {
+    return raw ? (JSON.parse(String(raw)) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 function serializeProduct(row: Record<string, unknown>) {
   const priceHistoryRows = db
     .prepare('SELECT price, recorded_at FROM price_history WHERE product_id = ? ORDER BY recorded_at ASC')
     .all(String(row.id)) as Array<{ price: number; recorded_at: string }>;
+
+  const primaryImg = String(row.image_url || '');
+  const extraImages = safeJsonParse<string[]>(row.images_json, []);
+  const images = extraImages.length > 0 ? extraImages : primaryImg ? [primaryImg] : [];
+  const stock = Number(row.stock || 0);
+  const avail =
+    String(row.availability || '') ||
+    (stock <= 0 ? 'out_of_stock' : stock <= 5 ? 'low_stock' : 'in_stock');
 
   return {
     id: String(row.id),
     name: String(row.name),
     brand: String(row.brand),
     category: String(row.category),
+    subcategory: String(row.subcategory || ''),
+    sku: String(row.sku || `MS-${String(row.id).slice(-6).toUpperCase()}`),
     price: Number(row.price),
     originalPrice: row.original_price != null ? Number(row.original_price) : undefined,
     rating: Number(row.rating),
     reviewCount: Number(row.review_count),
     description: String(row.description),
-    stock: Number(row.stock),
+    stock,
+    availability: avail,
+    shippingInfo: String(row.shipping_info || 'Same-day dispatch across Kogi State · 1-3 days nationwide'),
     featuredSection: String(row.featured_section || 'catalog'),
     isFlashSale: Boolean(row.is_flash_sale),
     flashEndsAt: row.flash_ends_at ? String(row.flash_ends_at) : undefined,
@@ -247,8 +296,18 @@ function serializeProduct(row: Record<string, unknown>) {
     affiliateCommissionPct: Number(row.affiliate_commission_pct),
     platformSharePct: Number(row.platform_share_pct),
     artworkType: String(row.artwork_type || 'image'),
-    imageUrl: String(row.image_url),
+    imageUrl: primaryImg,
+    images,
+    videoUrl: String(row.video_url || ''),
+    specs: safeJsonParse<Array<{ label: string; value: string }>>(row.specs_json, []),
+    variations: safeJsonParse<Array<{ name: string; options: string[] }>>(row.variations_json, []),
+    colors: safeJsonParse<string[]>(row.colors_json, []),
+    sizes: safeJsonParse<string[]>(row.sizes_json, []),
+    tags: safeJsonParse<string[]>(row.tags_json, []),
+    relatedProductIds: safeJsonParse<string[]>(row.related_ids_json, []),
+    weightKg: Number(row.weight_kg || 1),
     isSponsored: Boolean(row.is_sponsored),
+    isFeaturedStore: Boolean(row.is_featured_store),
     salesCount: Number(row.sales_count || 0),
     viewsCount: Number(row.views_count || 0),
     priceHistory: priceHistoryRows.map((p) => ({ price: p.price, recordedAt: p.recorded_at })),
@@ -278,20 +337,34 @@ function serializeOrdersForScope(user?: DbUserRow, isAdmin = false) {
       .all(String(o.id)) as Array<Record<string, unknown>>;
     return {
       id: String(o.id),
+      invoiceNumber: o.invoice_number ? String(o.invoice_number) : `INV-${String(o.id)}`,
       userId: o.user_id ? String(o.user_id) : undefined,
       customerName: String(o.customer_name),
       customerEmail: String(o.customer_email),
       customerPhone: String(o.customer_phone),
       kogiZone: String(o.kogi_zone),
       shippingAddress: String(o.shipping_address),
-      paymentMethod: o.payment_method === 'paystack' ? 'Paystack Card / Bank' : 'Pay on Delivery (Kogi State)',
+      paymentMethod:
+        o.payment_method === 'paystack'
+          ? 'Paystack Card / Bank'
+          : o.payment_method === 'bank_transfer'
+            ? 'Bank Transfer (Admin Verification)'
+            : 'Pay on Delivery (Kogi State)',
       paymentStatus: String(o.payment_status),
       paymentReference: o.payment_reference ? String(o.payment_reference) : undefined,
+      paymentVerified: Boolean(o.payment_verified),
+      bankTransferRef: o.bank_transfer_ref ? String(o.bank_transfer_ref) : undefined,
+      bankTransferSender: o.bank_transfer_sender ? String(o.bank_transfer_sender) : undefined,
+      bankTransferProof: o.bank_transfer_proof ? String(o.bank_transfer_proof) : undefined,
+      bankVerifiedAt: o.bank_verified_at ? String(o.bank_verified_at) : undefined,
+      bankVerifiedBy: o.bank_verified_by ? String(o.bank_verified_by) : undefined,
+      trackingCode: o.tracking_code ? String(o.tracking_code) : undefined,
       subtotal: Number(o.subtotal),
       deliveryFee: Number(o.delivery_fee),
       taxAmount: Number(o.tax_amount || 0),
       discount: Number(o.discount || 0),
       total: Number(o.total),
+      customerServiceFee: Number(o.platform_service_fee || 0),
       platformShareTotal: Number(o.platform_share_total || 0),
       affiliateCommissionTotal: Number(o.affiliate_commission_total || 0),
       affiliateCode: o.affiliate_code ? String(o.affiliate_code) : undefined,
@@ -788,6 +861,12 @@ async function startServer() {
     const marketplaceBundle = getPublicMarketplaceBundle(db);
     const emailCfg = getEmailProviderConfig();
 
+    const settingsBank = {
+      bankTransferBank: getPlatformSetting('bank_transfer_bank', 'Moniepoint Microfinance Bank / Zenith Bank'),
+      bankTransferAccountName: getPlatformSetting('bank_transfer_account_name', 'Mega Store Official Marketplace'),
+      bankTransferAccountNumber: getPlatformSetting('bank_transfer_account_number', '8025550199'),
+    };
+
     res.json({
       user: user ? serializeUser(user) : null,
       adminAuthenticated: Boolean(req.isAdminSession),
@@ -815,6 +894,7 @@ async function startServer() {
         platformCommissionPct,
         affiliateActivationFee,
         heroAnnouncement,
+        ...settingsBank,
       },
       configStatus: {
         smtpConfigured: emailCfg.smtpConfigured,
@@ -1055,7 +1135,7 @@ async function startServer() {
       html: buildMegaStoreEmailHtml({
         heading: `Welcome to Mega Store, ${prettyName}!`,
         bodyLines: [
-          'Your 30-day Mega Store session is ready. Click below to verify your email address and set a personal password anytime in Account Settings.',
+          'Your 15-day Mega Store session is ready. Click below to verify your email address and set a personal password anytime in Account Settings.',
         ],
         ctaLabel: 'Verify Email',
         ctaUrl: verifyUrl,
@@ -1568,7 +1648,26 @@ async function startServer() {
     const customerPhone = sanitizeText(req.body.customerPhone, 40);
     const kogiZone = sanitizeText(req.body.kogiZone, 80) || 'Lokoja (State Capital)';
     const address = sanitizeText(req.body.address, 240);
-    const paymentMethod = req.body.paymentMethod === 'paystack' ? 'paystack' : 'pay_on_delivery';
+    const paymentMethod =
+      req.body.paymentMethod === 'paystack'
+        ? 'paystack'
+        : req.body.paymentMethod === 'bank_transfer'
+          ? 'bank_transfer'
+          : 'pay_on_delivery';
+    const bankTransferRef = sanitizeText(req.body.bankTransferRef, 120);
+    const bankTransferSender = sanitizeText(req.body.bankTransferSender, 120);
+    let bankTransferProof = '';
+    if (typeof req.body.bankTransferProof === 'string' && req.body.bankTransferProof.startsWith('data:')) {
+      const check = validateSafeUploadDataUrl(req.body.bankTransferProof, 2_500_000);
+      if (!check.ok) {
+        res.status(400).json({ error: check.error || 'Invalid bank transfer receipt upload.' });
+        return;
+      }
+      bankTransferProof = req.body.bankTransferProof;
+    } else if (typeof req.body.bankTransferProof === 'string') {
+      bankTransferProof = sanitizeText(req.body.bankTransferProof, 300);
+    }
+
     const promoCode = sanitizeText(req.body.promoCode, 30).toUpperCase();
     const affiliateCodeInput = sanitizeText(req.body.affiliateCode, 30).toUpperCase();
     const cartItems = Array.isArray(req.body.items) ? req.body.items : [];
@@ -1576,6 +1675,10 @@ async function startServer() {
 
     if (!customerName || !customerEmail || !customerPhone || !address || cartItems.length === 0) {
       res.status(400).json({ error: 'Customer contact, Kogi address, and at least one item are required.' });
+      return;
+    }
+    if (paymentMethod === 'bank_transfer' && !bankTransferRef && !bankTransferSender) {
+      res.status(400).json({ error: 'Enter your bank transfer reference or sender name for administrator verification.' });
       return;
     }
 
@@ -1608,11 +1711,13 @@ async function startServer() {
 
     const orderCount = (db.prepare('SELECT COUNT(*) as c FROM orders').get() as { c: number }).c;
     const orderId = `MS-${1051 + orderCount}`;
+    const invoiceNumber = `INV-${orderId}`;
     const deliveryOtp = generateSixDigitOtp();
     const createdAt = new Date().toISOString();
     const sellerIds = Array.from(new Set(computedItems.map((i) => i.sellerId)));
+    // Bank transfer is ALWAYS pending_verification & payment_verified = 0 until admin manually approves
+    const initialPaymentStatus = paymentMethod === 'bank_transfer' ? 'pending_verification' : 'pending';
 
-    // Atomic database transaction: stock deduction, order, items, multi-seller suborders, commissions, messages
     db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare(
@@ -1620,8 +1725,9 @@ async function startServer() {
           id, user_id, customer_name, customer_email, customer_phone, kogi_zone, shipping_address,
           payment_method, payment_status, subtotal, delivery_fee, tax_amount, discount, total,
           platform_share_total, affiliate_commission_total, platform_service_fee, payment_processor_fee,
-          affiliate_code, promo_code, status, delivery_otp, delivery_agent_id, delivery_partner, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending Confirmation', ?, 'agent-musa', 'Mega Store Express', ?)`
+          affiliate_code, promo_code, status, delivery_otp, delivery_agent_id, delivery_partner,
+          currency, invoice_number, bank_transfer_ref, bank_transfer_sender, bank_transfer_proof, payment_verified, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending Confirmation', ?, 'agent-musa', 'Mega Store Express', 'NGN', ?, ?, ?, ?, 0, ?)`
       ).run(
         orderId,
         req.authUser?.id || null,
@@ -1631,6 +1737,7 @@ async function startServer() {
         kogiZone,
         address,
         paymentMethod,
+        initialPaymentStatus,
         subtotal,
         deliveryFee,
         taxAmount,
@@ -1641,8 +1748,12 @@ async function startServer() {
         customerServiceFee,
         paymentMethod === 'paystack' ? estimatedProcessorFee : 0,
         affiliateOwner ? String(affiliateOwner.affiliate_code || affiliateCodeInput) : null,
-        discount > 0 ? promoCode || 'VIP' : null,
+        discount > 0 ? promoCode || quote.appliedPromoTitle || 'PROMO' : null,
         deliveryOtp,
+        invoiceNumber,
+        bankTransferRef,
+        bankTransferSender,
+        bankTransferProof,
         createdAt
       );
 
@@ -1760,7 +1871,11 @@ async function startServer() {
         db.prepare('DELETE FROM cart_items WHERE user_id = ? AND saved_for_later = 0').run(req.authUser.id);
       }
 
-      const summary = `${computedItems.map((i) => `${i.quantity}x ${i.name}`).join(', ')} ($${subtotal.toFixed(2)}) + $${deliveryFee.toFixed(2)} Delivery`;
+      if (promoCode) {
+        db.prepare('UPDATE promotions SET usage_count = usage_count + 1 WHERE UPPER(code) = ?').run(promoCode);
+      }
+
+      const summary = `${computedItems.map((i) => `${i.quantity}x ${i.name}`).join(', ')} (₦${subtotal.toFixed(2)}) + ₦${deliveryFee.toFixed(2)} Delivery`;
 
       const insMsg = db.prepare(
         `INSERT INTO order_messages (
@@ -1801,7 +1916,7 @@ async function startServer() {
           customerPhone,
           kogiZone,
           address,
-          `${sItems.map((i) => `${i.quantity}x ${i.name}`).join(', ')} ($${sAmt.toFixed(2)})`,
+          `${sItems.map((i) => `${i.quantity}x ${i.name}`).join(', ')} (₦${sAmt.toFixed(2)})`,
           sAmt,
           deliveryPerSeller,
           total,
@@ -1818,15 +1933,17 @@ async function startServer() {
       return;
     }
 
-    const summary = `${computedItems.map((i) => `${i.quantity}x ${i.name}`).join(', ')} ($${subtotal.toFixed(2)})`;
+    const summary = `${computedItems.map((i) => `${i.quantity}x ${i.name}`).join(', ')} (₦${subtotal.toFixed(2)})`;
 
-    // Real-time Notifications for Buyer, Sellers, and Admin
     if (req.authUser) {
       createUserNotification(db, wsHub, {
         userId: req.authUser.id,
         roleScope: 'customer',
         title: `Order #${orderId} Placed`,
-        message: `Your order has been routed to ${sellerIds.length} vendor(s). A tracking code will be issued once accepted.`,
+        message:
+          paymentMethod === 'bank_transfer'
+            ? 'Bank transfer receipt received and awaiting administrator verification.'
+            : `Your order has been routed to ${sellerIds.length} vendor(s). A tracking code will be issued once accepted.`,
         type: 'success',
         linkTab: 'account-settings',
         relatedId: orderId,
@@ -1836,25 +1953,34 @@ async function startServer() {
       createUserNotification(db, wsHub, {
         userId: sid,
         roleScope: 'seller',
-        title: `New Order #${orderId} ($${subtotal.toFixed(2)})`,
+        title: `New Order #${orderId} (₦${subtotal.toFixed(2)})`,
         message: `${customerName} ordered via ${kogiZone}. Accept to issue tracking code & dispatch.`,
         type: 'order',
         linkTab: 'seller-hub',
         relatedId: orderId,
       });
     }
-    if (!sellerIds.includes('owner')) {
+    if (!sellerIds.includes('owner') || paymentMethod === 'bank_transfer') {
       createUserNotification(db, wsHub, {
         userId: 'owner',
         roleScope: 'admin',
-        title: `Order #${orderId} Created`,
-        message: `Total $${total.toFixed(2)} (${kogiZone}) · Platform commission $${platformShareTotal.toFixed(2)}`,
-        type: 'order',
+        title: paymentMethod === 'bank_transfer' ? `Bank Transfer Needs Verification: #${orderId}` : `Order #${orderId} Created`,
+        message: `Total ₦${total.toFixed(2)} (${kogiZone}) · Platform commission ₦${platformShareTotal.toFixed(2)}`,
+        type: paymentMethod === 'bank_transfer' ? 'warning' : 'order',
         relatedId: orderId,
       });
     }
 
-    // Branded Email Dispatches
+    // Automatic low-stock notifications for owner & seller when stock drops to <= 5
+    for (const it of computedItems) {
+      const stockRow = db.prepare('SELECT stock FROM products WHERE id = ?').get(it.productId) as
+        | { stock: number }
+        | undefined;
+      if (stockRow) {
+        triggerLowStockAlertsIfNeeded(it.productId, it.name, it.sellerId, Number(stockRow.stock));
+      }
+    }
+
     const emailDispatch = await dispatchTransactionalEmail(db, {
       to: customerEmail,
       subject: `Mega Store Order #${orderId} Confirmed`,
@@ -1865,26 +1991,27 @@ async function startServer() {
           `Hi ${customerName}, thank you for shopping on Mega Store!`,
           `Items: ${summary}`,
           `Delivery Zone: ${kogiZone} (${address})`,
-          `Subtotal: $${subtotal.toFixed(2)} · Delivery: $${deliveryFee.toFixed(2)} · Service Fee: $${customerServiceFee.toFixed(2)} · Total: $${total.toFixed(2)}`,
-          `Payment Method: ${paymentMethod === 'paystack' ? 'Paystack Card / Bank' : 'Delivery Before Pay (Kogi State)'}`,
-          'Your unique MEGA-2026 tracking code will be sent automatically once the seller accepts your order.',
+          `Subtotal: ₦${subtotal.toFixed(2)} · Delivery: ₦${deliveryFee.toFixed(2)} · Service Fee: ₦${customerServiceFee.toFixed(2)} · Total: ₦${total.toFixed(2)}`,
+          `Payment Method: ${paymentMethod === 'paystack' ? 'Paystack Card / Bank' : paymentMethod === 'bank_transfer' ? 'Bank Transfer (Pending Admin Verification)' : 'Delivery Before Pay (Kogi State)'}`,
+          'Your unique MEGA-2026 tracking code will be sent automatically once the seller or admin confirms your order.',
         ],
-        highlightBox: `Delivery OTP: ${deliveryOtp} · Total: $${total.toFixed(2)}`,
+        highlightBox: `Delivery OTP: ${deliveryOtp} · Total: ₦${total.toFixed(2)}`,
       }),
     });
 
     await dispatchTransactionalEmail(db, {
       to: 'owner@megastore.com',
-      subject: `New Order #${orderId} ($${total.toFixed(2)}) · ${kogiZone}`,
+      subject: `New Order #${orderId} (₦${total.toFixed(2)}) · ${kogiZone}`,
       template: 'owner_order_alert',
       html: buildMegaStoreEmailHtml({
         heading: `New Order #${orderId}`,
         bodyLines: [
           `Buyer: ${customerName} (${customerPhone})`,
           `Summary: ${summary}`,
+          `Payment Method: ${paymentMethod}`,
           `Address: ${address}`,
         ],
-        highlightBox: `Platform Share: $${platformShareTotal.toFixed(2)} · Total: $${total.toFixed(2)}`,
+        highlightBox: `Platform Share: ₦${platformShareTotal.toFixed(2)} · Total: ₦${total.toFixed(2)}`,
       }),
     });
 
@@ -2067,22 +2194,40 @@ async function startServer() {
     const now = new Date().toISOString();
     const flashEndsAt = isFlashSale ? new Date(Date.now() + 36 * 3600 * 1000).toISOString() : null;
     const flashDiscPct = originalPrice && originalPrice > price ? Math.round(((originalPrice - price) / originalPrice) * 100) : 0;
+    const sku = sanitizeText(req.body.sku, 40) || `MS-${Date.now().toString(36).toUpperCase()}`;
+    const subcategory = sanitizeText(req.body.subcategory, 60);
+    const imagesList = Array.isArray(req.body.images) ? req.body.images.filter((u: unknown) => typeof u === 'string' && u.trim()) : [imageUrl];
+    const videoUrl = sanitizeText(req.body.videoUrl, 300);
+    const specsJson = JSON.stringify(Array.isArray(req.body.specs) ? req.body.specs : []);
+    const colorsJson = JSON.stringify(Array.isArray(req.body.colors) ? req.body.colors : []);
+    const sizesJson = JSON.stringify(Array.isArray(req.body.sizes) ? req.body.sizes : []);
+    const tagsJson = JSON.stringify(Array.isArray(req.body.tags) ? req.body.tags : []);
+    const shippingInfo = sanitizeText(req.body.shippingInfo, 200) || 'Same-day dispatch across Kogi State · 1-3 days nationwide';
+    const relatedJson = JSON.stringify(Array.isArray(req.body.relatedProductIds) ? req.body.relatedProductIds : []);
+    const availability = sanitizeText(req.body.availability, 30) || (stock <= 0 ? 'out_of_stock' : 'in_stock');
+    const isSponsored = req.body.isSponsored ? 1 : 0;
+    const weightKg = Math.max(0.1, Number(req.body.weightKg) || 1.0);
 
     db.prepare(
       `INSERT INTO products (
-        id, name, brand, category, price, original_price, rating, review_count, description, stock,
-        featured_section, is_flash_sale, flash_ends_at, flash_discount_pct, seller_id, seller_name,
-        affiliate_commission_pct, platform_share_pct, artwork_type, image_url, is_sponsored, sales_count, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 4.8, 0, ?, ?, 'both', ?, ?, ?, ?, ?, ?, ?, 'image', ?, 0, 0, ?)`
+        id, name, brand, category, subcategory, sku, price, original_price, rating, review_count, description, stock,
+        availability, shipping_info, featured_section, is_flash_sale, flash_ends_at, flash_discount_pct, seller_id, seller_name,
+        affiliate_commission_pct, platform_share_pct, artwork_type, image_url, images_json, video_url, specs_json, colors_json,
+        sizes_json, tags_json, related_ids_json, weight_kg, is_sponsored, sales_count, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 4.8, 0, ?, ?, ?, ?, 'both', ?, ?, ?, ?, ?, ?, ?, 'image', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
     ).run(
       id,
       name,
       brand,
       category,
+      subcategory,
+      sku,
       price,
       originalPrice,
       description,
       stock,
+      availability,
+      shippingInfo,
       isFlashSale,
       flashEndsAt,
       flashDiscPct,
@@ -2091,6 +2236,15 @@ async function startServer() {
       affiliateCommissionPct,
       Number(getPlatformSetting('platform_commission_pct', '10')),
       imageUrl,
+      JSON.stringify(imagesList),
+      videoUrl,
+      specsJson,
+      colorsJson,
+      sizesJson,
+      tagsJson,
+      relatedJson,
+      weightKg,
+      isSponsored,
       now
     );
 
@@ -2122,6 +2276,8 @@ async function startServer() {
     const name = sanitizeText(req.body.name, 120) || String(existing.name);
     const brand = sanitizeText(req.body.brand, 80) || String(existing.brand);
     const category = sanitizeText(req.body.category, 60) || String(existing.category);
+    const subcategory = req.body.subcategory !== undefined ? sanitizeText(req.body.subcategory, 60) : String(existing.subcategory || '');
+    const sku = req.body.sku !== undefined ? sanitizeText(req.body.sku, 40) : String(existing.sku || '');
     const price = Math.max(1, Number(req.body.price ?? existing.price));
     const originalPrice = req.body.originalPrice
       ? Number(req.body.originalPrice)
@@ -2132,11 +2288,48 @@ async function startServer() {
     const description = sanitizeText(req.body.description, 600) || String(existing.description);
     const affiliateCommissionPct = Math.min(35, Math.max(1, Number(req.body.affiliateCommissionPct ?? existing.affiliate_commission_pct)));
     const isFlashSale = req.body.isFlashSale !== undefined ? (req.body.isFlashSale ? 1 : 0) : Number(existing.is_flash_sale);
+    const isSponsored = req.body.isSponsored !== undefined ? (req.body.isSponsored ? 1 : 0) : Number(existing.is_sponsored || 0);
+    const imageUrl = req.body.imageUrl ? sanitizeText(req.body.imageUrl, 300) : String(existing.image_url);
+    const imagesJson = Array.isArray(req.body.images) ? JSON.stringify(req.body.images) : String(existing.images_json || '[]');
+    const videoUrl = req.body.videoUrl !== undefined ? sanitizeText(req.body.videoUrl, 300) : String(existing.video_url || '');
+    const specsJson = Array.isArray(req.body.specs) ? JSON.stringify(req.body.specs) : String(existing.specs_json || '[]');
+    const colorsJson = Array.isArray(req.body.colors) ? JSON.stringify(req.body.colors) : String(existing.colors_json || '[]');
+    const sizesJson = Array.isArray(req.body.sizes) ? JSON.stringify(req.body.sizes) : String(existing.sizes_json || '[]');
+    const tagsJson = Array.isArray(req.body.tags) ? JSON.stringify(req.body.tags) : String(existing.tags_json || '[]');
+    const relatedJson = Array.isArray(req.body.relatedProductIds) ? JSON.stringify(req.body.relatedProductIds) : String(existing.related_ids_json || '[]');
+    const shippingInfo = req.body.shippingInfo !== undefined ? sanitizeText(req.body.shippingInfo, 200) : String(existing.shipping_info || '');
+    const availability = req.body.availability !== undefined ? sanitizeText(req.body.availability, 30) : String(existing.availability || 'in_stock');
 
     db.prepare(
-      `UPDATE products SET name = ?, brand = ?, category = ?, price = ?, original_price = ?, stock = ?,
-       description = ?, affiliate_commission_pct = ?, is_flash_sale = ? WHERE id = ?`
-    ).run(name, brand, category, price, originalPrice, stock, description, affiliateCommissionPct, isFlashSale, id);
+      `UPDATE products SET name = ?, brand = ?, category = ?, subcategory = ?, sku = ?, price = ?, original_price = ?, stock = ?,
+       description = ?, affiliate_commission_pct = ?, is_flash_sale = ?, is_sponsored = ?, image_url = ?, images_json = ?,
+       video_url = ?, specs_json = ?, colors_json = ?, sizes_json = ?, tags_json = ?, related_ids_json = ?, shipping_info = ?,
+       availability = ? WHERE id = ?`
+    ).run(
+      name,
+      brand,
+      category,
+      subcategory,
+      sku,
+      price,
+      originalPrice,
+      stock,
+      description,
+      affiliateCommissionPct,
+      isFlashSale,
+      isSponsored,
+      imageUrl,
+      imagesJson,
+      videoUrl,
+      specsJson,
+      colorsJson,
+      sizesJson,
+      tagsJson,
+      relatedJson,
+      shippingInfo,
+      availability,
+      id
+    );
 
     if (price !== Number(existing.price)) {
       db.prepare('INSERT INTO price_history (id, product_id, price, recorded_at) VALUES (?, ?, ?, ?)').run(
@@ -2146,7 +2339,6 @@ async function startServer() {
         new Date().toISOString()
       );
 
-      // Check price alerts
       const alerts = db
         .prepare(
           `SELECT pa.id, u.email, u.full_name FROM price_alerts pa
@@ -2158,12 +2350,12 @@ async function startServer() {
         db.prepare('UPDATE price_alerts SET triggered = 1 WHERE id = ?').run(al.id);
         await dispatchTransactionalEmail(db, {
           to: al.email,
-          subject: `Mega Price Alert: ${name} dropped to $${price.toFixed(2)}`,
+          subject: `Mega Price Alert: ${name} dropped to ₦${price.toFixed(2)}`,
           template: 'price_alert',
           html: buildMegaStoreEmailHtml({
             heading: `Price Drop Alert: ${name}`,
             bodyLines: [
-              `Hi ${al.full_name}, "${name}" is now $${price.toFixed(2)}, matching your target alert!`,
+              `Hi ${al.full_name}, "${name}" is now ₦${price.toFixed(2)}, matching your target alert!`,
             ],
             ctaLabel: 'Shop Now on Mega Store',
             ctaUrl: getAppBaseUrl(req),
@@ -2171,6 +2363,8 @@ async function startServer() {
         });
       }
     }
+
+    triggerLowStockAlertsIfNeeded(id, name, String(existing.seller_id), stock);
 
     const updated = db
       .prepare('SELECT p.*, u.seller_verified FROM products p LEFT JOIN users u ON u.id = p.seller_id WHERE p.id = ?')
@@ -2549,7 +2743,7 @@ async function startServer() {
     }
     const minAllowed = Number(auc.current_bid) + Number(auc.min_increment);
     if (amount < minAllowed) {
-      res.status(400).json({ error: `Bid must be at least $${minAllowed.toFixed(2)}.` });
+      res.status(400).json({ error: `Bid must be at least ₦${minAllowed.toFixed(2)}.` });
       return;
     }
 
@@ -2688,6 +2882,66 @@ async function startServer() {
     res.status(201).json({ ok: true, id });
   });
 
+  // ── Smart Personalized Recommendations Endpoint ─────────────────────────
+  app.get('/api/recommendations', async (req: AuthedRequest, res: Response) => {
+    const recentIdsRaw = sanitizeText(req.query.recent, 400);
+    const recentIds = recentIdsRaw ? recentIdsRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
+    const allRows = db
+      .prepare('SELECT p.*, u.seller_verified FROM products p LEFT JOIN users u ON u.id = p.seller_id')
+      .all() as Array<Record<string, unknown>>;
+
+    const preferredCats = new Set<string>();
+    const excludedIds = new Set<string>();
+
+    if (req.authUser) {
+      const wl = db
+        .prepare('SELECT p.category, p.id FROM wishlists w JOIN products p ON p.id = w.product_id WHERE w.user_id = ?')
+        .all(req.authUser.id) as Array<{ category: string; id: string }>;
+      wl.forEach((r) => preferredCats.add(r.category));
+
+      const bought = db
+        .prepare(
+          `SELECT p.category, oi.product_id FROM order_items oi
+           JOIN orders o ON o.id = oi.order_id
+           JOIN products p ON p.id = oi.product_id
+           WHERE o.user_id = ? ORDER BY o.created_at DESC LIMIT 12`
+        )
+        .all(req.authUser.id) as Array<{ category: string; product_id: string }>;
+      bought.forEach((b) => {
+        preferredCats.add(b.category);
+        excludedIds.add(b.product_id);
+      });
+    }
+
+    for (const rId of recentIds) {
+      const match = allRows.find((r) => String(r.id) === rId);
+      if (match) preferredCats.add(String(match.category));
+    }
+
+    const scored = allRows
+      .filter((r) => Number(r.stock || 0) > 0)
+      .map((r) => {
+        const catBoost = preferredCats.has(String(r.category)) ? 40 : 0;
+        const freshBoost = excludedIds.has(String(r.id)) ? -10 : 8;
+        const sponsorBoost = Number(r.is_sponsored || 0) ? 10 : 0;
+        const score =
+          catBoost +
+          freshBoost +
+          sponsorBoost +
+          Number(r.rating || 4.5) * 6 +
+          Math.min(25, Number(r.sales_count || 0));
+        return { row: r, score };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 8)
+      .map((item) => serializeProduct(item.row));
+
+    res.json({
+      recommendations: scored,
+      source: preferredCats.size > 0 ? 'personalized_affinity' : 'trending_catalog',
+    });
+  });
+
   // ── Gemini AI Endpoints (Server-Side @google/genai) ─────────────────────
   app.post('/api/ai/assistant', rateLimit(20, 5 * 60 * 1000), async (req: AuthedRequest, res: Response) => {
     const query = sanitizeText(req.body.query, 400);
@@ -2744,7 +2998,7 @@ async function startServer() {
       res.json(result);
     } catch (err) {
       res.status(503).json({
-        error: err instanceof Error ? err.message : 'Mega AI service unavailable.',
+        error: err instanceof Error ? err.message : 'Service unavailable.',
       });
     }
   });
@@ -2795,26 +3049,39 @@ async function startServer() {
     }
   });
 
-  // ── Hidden Owner Console (/api/admin/*) ─────────────────────────────────
+  // ── Hidden Owner & Staff Admin Console (/api/admin/*) ────────────────────
   app.post('/api/admin/login', rateLimit(12, 15 * 60 * 1000), (req: AuthedRequest, res: Response) => {
     const email = sanitizeText(req.body.email, 120).toLowerCase();
     const password = String(req.body.password || '');
-    const owner = db.prepare("SELECT * FROM users WHERE id = 'owner'").get() as DbUserRow | undefined;
+    const adminUser = db
+      .prepare("SELECT * FROM users WHERE LOWER(email) = LOWER(?) AND (id = 'owner' OR admin_role != '')")
+      .get(email) as DbUserRow | undefined;
 
     const validPass =
-      owner &&
-      owner.email.toLowerCase() === email &&
-      (verifyPassword(password, owner.password_hash) || (ADMIN_PASSCODE_RUNTIME && password === ADMIN_PASSCODE_RUNTIME));
+      adminUser &&
+      (verifyPassword(password, adminUser.password_hash) ||
+        (adminUser.id === 'owner' && ADMIN_PASSCODE_RUNTIME && password === ADMIN_PASSCODE_RUNTIME));
 
-    if (!validPass || !owner) {
-      res.status(401).json({ error: 'Invalid owner credentials.' });
+    if (!validPass || !adminUser) {
+      res.status(401).json({ error: 'Invalid administrator credentials.' });
       return;
     }
 
-    const token = createSessionForUser(owner.id, true);
+    const token = createSessionForUser(adminUser.id, true);
     setSessionCookie(res, 'ms_admin_sid', token);
-    logAudit(owner.id, owner.email, 'admin_login', 'Owner console unlocked.');
-    res.json({ ok: true, adminToken: token, user: serializeUser(owner) });
+    logAudit(adminUser.id, adminUser.email, 'admin_login', `Admin console unlocked (${adminUser.admin_role || 'super_admin'}).`);
+    res.json({ ok: true, adminToken: token, user: serializeUser(adminUser) });
+  });
+
+  app.post('/api/admin/unlock-session', requireUser, (req: AuthedRequest, res: Response) => {
+    const u = req.authUser!;
+    if (u.id !== 'owner' && !u.admin_role && !req.isAdminSession) {
+      res.status(403).json({ error: 'Only authorized administrators can unlock the admin console.' });
+      return;
+    }
+    const token = createSessionForUser(u.id, true);
+    setSessionCookie(res, 'ms_admin_sid', token);
+    res.json({ ok: true, adminToken: token, adminAuthenticated: true, user: serializeUser(u) });
   });
 
   app.post('/api/admin/logout', (req: AuthedRequest, res: Response) => {
@@ -3003,6 +3270,15 @@ async function startServer() {
     }
     if (req.body.heroAnnouncement !== undefined) {
       upsert.run('hero_announcement', sanitizeText(req.body.heroAnnouncement, 220));
+    }
+    if (req.body.bankTransferBank !== undefined) {
+      upsert.run('bank_transfer_bank', sanitizeText(req.body.bankTransferBank, 120));
+    }
+    if (req.body.bankTransferAccountName !== undefined) {
+      upsert.run('bank_transfer_account_name', sanitizeText(req.body.bankTransferAccountName, 120));
+    }
+    if (req.body.bankTransferAccountNumber !== undefined) {
+      upsert.run('bank_transfer_account_number', sanitizeText(req.body.bankTransferAccountNumber, 40));
     }
     logAudit('owner', 'owner@megastore.com', 'settings_update', 'Updated platform commission & settings.');
     res.json({ ok: true });

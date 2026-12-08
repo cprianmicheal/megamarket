@@ -12,6 +12,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { formatNaira } from '../lib/currency';
 import {
   SellerSuborder,
   SuborderFulfillmentStatus,
@@ -26,30 +27,51 @@ interface OrderTrackingViewProps {
 }
 
 const TIMELINE_STEPS: Array<{
-  key: SuborderFulfillmentStatus;
+  key: string;
   label: string;
 }> = [
-  { key: 'accepted', label: 'Seller Accepted & Tracking Issued' },
-  { key: 'processing', label: 'Packing & Quality Check' },
-  { key: 'ready_for_dispatch', label: 'Ready for Dispatch' },
-  { key: 'dispatched', label: 'Dispatched from Hub' },
-  { key: 'in_transit', label: 'In Transit (Kogi Corridor)' },
+  { key: 'order_received', label: 'Order Received & Payment Verified' },
+  { key: 'processing', label: 'Processing & Packing' },
+  { key: 'preparing', label: 'Preparing for Dispatch' },
+  { key: 'shipped', label: 'Shipped from Hub' },
+  { key: 'in_transit', label: 'In Transit' },
+  { key: 'arrived_facility', label: 'Arrived at Local Facility' },
   { key: 'out_for_delivery', label: 'Out for Delivery' },
   { key: 'delivered', label: 'Delivered & Completed' },
 ];
 
 const STATUS_INDEX: Record<string, number> = {
-  new_order: -1,
-  accepted: 0,
+  new_order: 0,
+  'New Orders': 0,
+  'Order Received': 0,
+  'Payment Pending': 0,
+  'Payment Confirmed': 0,
+  accepted: 1,
+  'Accepted Orders': 1,
   processing: 1,
+  Processing: 1,
+  'Preparing for Dispatch': 2,
   ready_for_dispatch: 2,
+  'Ready for Dispatch': 2,
+  Shipped: 3,
   dispatched: 3,
+  Dispatched: 3,
   in_transit: 4,
-  out_for_delivery: 5,
-  delivered: 6,
+  'In Transit': 4,
+  'Arrived at Local Facility': 5,
+  out_for_delivery: 6,
+  'Out for Delivery': 6,
+  delivered: 7,
+  Delivered: 7,
+  Completed: 7,
   rejected: -2,
+  'Rejected Orders': -2,
   cancelled: -2,
+  Cancelled: -2,
   returned: -2,
+  Returned: -2,
+  'Refund Requested': -2,
+  Refunded: -2,
 };
 
 export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
@@ -108,11 +130,12 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
   }, [tracking]);
 
   const shipment = tracking?.shipment;
+  const isDeliveredFinal = ['delivered', 'Delivered', 'Completed'].includes(tracking?.status || '');
   const hasRealGps =
     Boolean(shipment?.liveGpsEnabled) &&
     typeof shipment?.liveLat === 'number' &&
     typeof shipment?.liveLng === 'number' &&
-    tracking?.status !== 'delivered';
+    !isDeliveredFinal;
 
   return (
     <section className="space-y-5">
@@ -234,19 +257,32 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                     <span>· {tracking.kogiZone}</span>
                   </div>
                 </div>
-                <span
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold uppercase ${
-                    tracking.status === 'delivered'
-                      ? 'bg-emerald-50 text-[#16A36A] border border-emerald-200'
-                      : tracking.status === 'rejected' ||
-                          tracking.status === 'cancelled' ||
-                          tracking.status === 'returned'
-                        ? 'bg-rose-50 text-[#DC3545] border border-rose-200'
-                        : 'bg-orange-50 text-[#F58220] border border-orange-200'
-                  }`}
-                >
-                  {tracking?.status?.replace(/_/g, ' ')}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {tracking.paymentStatus && (
+                    <span
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-bold uppercase ${
+                        tracking.paymentStatus === 'paid'
+                          ? 'bg-emerald-50 text-[#16A36A] border border-emerald-200'
+                          : 'bg-amber-50 text-amber-700 border border-amber-200'
+                      }`}
+                    >
+                      Payment: {tracking.paymentStatus.replace(/_/g, ' ')}
+                    </span>
+                  )}
+                  <span
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold uppercase ${
+                      isDeliveredFinal
+                        ? 'bg-emerald-50 text-[#16A36A] border border-emerald-200'
+                        : ['rejected', 'Rejected Orders', 'cancelled', 'Cancelled', 'returned', 'Returned', 'Refund Requested', 'Refunded'].includes(
+                              tracking.status || ''
+                            )
+                          ? 'bg-rose-50 text-[#DC3545] border border-rose-200'
+                          : 'bg-orange-50 text-[#F58220] border border-orange-200'
+                    }`}
+                  >
+                    {tracking?.status?.replace(/_/g, ' ')}
+                  </span>
+                </div>
               </div>
 
               {/* Step Progress */}
@@ -306,7 +342,7 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                         {item.name} × {item.quantity}
                       </span>
                       <span className="font-mono-num font-bold text-[#102B50]">
-                        ${(item.price * item.quantity).toFixed(2)}
+                        {formatNaira(item.price * item.quantity)}
                       </span>
                     </div>
                   ))}
@@ -331,11 +367,16 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                     className="flex items-start justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F4F6F9] p-3 text-xs"
                   >
                     <div className="space-y-0.5">
-                      <div className="font-bold text-[#102B50] capitalize">
-                        {(ev?.status ?? '').replace(/_/g, ' ')}
-                        {ev.locationLabel ? ` · ${ev.locationLabel}` : ''}
+                      <div className="font-bold text-[#102B50]">
+                        {ev.stepLabel || (ev.status ? ev.status.replace(/_/g, ' ') : 'Checkpoint')}
+                        {(ev.locationText || ev.locationLabel)
+                          ? ` · ${ev.locationText || ev.locationLabel}`
+                          : ''}
                       </div>
                       <div className="text-[#64748B]">{ev.note}</div>
+                      {ev.actorName && (
+                        <div className="text-[10px] text-[#64748B]">Updated by: {ev.actorName}</div>
+                      )}
                     </div>
                     <div className="shrink-0 text-right text-[11px] text-[#64748B] font-mono-num">
                       {new Date(ev.createdAt).toLocaleString()}
@@ -418,15 +459,15 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                   <div className="flex items-center gap-2 font-bold text-[#102B50]">
                     <MapPin className="h-4 w-4 text-[#F58220]" />
                     <span>
-                      {tracking.status === 'delivered'
+                      {isDeliveredFinal
                         ? 'Delivery Completed — Live GPS Ended'
-                        : 'Mode A: Verified Hub Checkpoints'}
+                        : 'Verified Hub & Corridor Checkpoints'}
                     </span>
                   </div>
                   <p className="text-[#64748B] leading-relaxed">
-                    {tracking.status === 'delivered'
+                    {isDeliveredFinal
                       ? 'Courier live location sharing automatically terminated upon verified customer delivery.'
-                      : 'Courier live GPS map renders automatically here once an assigned dispatcher enables live browser GPS sharing while Out for Delivery.'}
+                      : 'Courier live GPS map renders automatically here once an assigned dispatcher enables live GPS sharing while Out for Delivery.'}
                   </p>
                 </div>
               )}

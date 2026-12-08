@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AdminPanelView } from './components/AdminPanelView';
+import { AdsAnalyticsLoader } from './components/AdsAnalyticsLoader';
 import { AuthModal } from './components/AuthModal';
 import { CartDrawer } from './components/CartDrawer';
 import {
@@ -10,7 +11,11 @@ import {
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { StorefrontView } from './components/StorefrontView';
 import { WelcomeAuthLanding, validateStrongPassword } from './components/WelcomeAuthLanding';
-import { INITIAL_PRODUCTS } from './data/initialStoreData';
+import {
+  DEFAULT_CATEGORIES,
+  DEFAULT_HOMEPAGE_SECTIONS,
+  INITIAL_PRODUCTS,
+} from './data/initialStoreData';
 import {
   apiRequest,
   getPersistedUser,
@@ -18,12 +23,20 @@ import {
   setClientAdminToken,
   setClientUserToken,
 } from './lib/api';
+import { formatNaira } from './lib/currency';
 import {
+  AdBanner,
   AppMode,
   AuctionItem,
   CartItem,
+  CategoryItem,
+  DeliveryZone,
+  FlashAnnouncement,
   GroupBuyCampaign,
+  HomepageSectionConfig,
   LiveSession,
+  MarketingIntegration,
+  NotificationItem,
   Order,
   OrderMessage,
   OrderStatus,
@@ -31,7 +44,9 @@ import {
   PolicyDocument,
   PriceAlert,
   Product,
+  PromotionCampaign,
   RewardChallenge,
+  SellerSuborder,
   SellerSummary,
   ServiceConfigStatus,
   StorefrontTab,
@@ -45,9 +60,14 @@ interface BootstrapResponse {
   activePolicy?: PolicyDocument | null;
   policyAccepted?: boolean;
   products: Product[];
+  categories?: CategoryItem[];
+  promotions?: PromotionCampaign[];
+  homepageSections?: HomepageSectionConfig[];
   cart: CartItem[];
   wishlistIds: string[];
   orders: Order[];
+  suborders?: SellerSuborder[];
+  notifications?: NotificationItem[];
   orderMessages: OrderMessage[];
   groupBuys: GroupBuyCampaign[];
   auctions: AuctionItem[];
@@ -65,45 +85,97 @@ interface BootstrapResponse {
   }>;
   vipPackages: VipPackage[];
   challenges: RewardChallenge[];
+  deliveryZones?: DeliveryZone[];
+  flashAnnouncements?: FlashAnnouncement[];
+  adBanners?: AdBanner[];
+  marketingIntegrations?: MarketingIntegration;
   settings: PlatformSettings;
   configStatus: ServiceConfigStatus;
 }
 
-function isHiddenAdminHash(): boolean {
+function isHiddenAdminRoute(): boolean {
   const hash = window.location.hash.toLowerCase();
+  const path = window.location.pathname.toLowerCase();
+  const params = new URLSearchParams(window.location.search);
   return (
     hash === '#cyprian' ||
     hash === '#/cyprian' ||
     hash.startsWith('#cyprian/') ||
-    hash.startsWith('#/cyprian/')
+    hash.startsWith('#/cyprian/') ||
+    hash === '#admin' ||
+    hash === '#/admin' ||
+    hash.startsWith('#admin/') ||
+    hash.startsWith('#/admin/') ||
+    path === '/cyprian' ||
+    path.startsWith('/cyprian/') ||
+    path === '/admin' ||
+    path.startsWith('/admin/') ||
+    params.get('admin') === '1'
   );
 }
 
 export default function App() {
   const [appMode, setAppMode] = useState<AppMode>(() =>
-    isHiddenAdminHash() ? 'admin' : 'storefront'
+    isHiddenAdminRoute() ? 'admin' : 'storefront'
   );
-  const [splashDone, setSplashDone] = useState<boolean>(() => isHiddenAdminHash());
+  const [splashDone, setSplashDone] = useState<boolean>(() => isHiddenAdminRoute());
   const [bootLoading, setBootLoading] = useState(true);
   const [loadingProgress, setLoadingProgress] = useState(15);
   const [loadingStatus, setLoadingStatus] = useState('Preparing your shopping experience...');
   const [bootError, setBootError] = useState<string | null>(null);
 
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => getPersistedUser());
+  const [guestBrowsing, setGuestBrowsing] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('ms_guest_browsing') === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   const handleSetCurrentUser = useCallback((user: UserAccount | null) => {
     setCurrentUser(user);
     savePersistedUser(user);
+    if (user) {
+      setGuestBrowsing(false);
+      try {
+        localStorage.removeItem('ms_guest_browsing');
+      } catch {
+        // ignore
+      }
+    }
   }, []);
+
   const [adminAuthenticated, setAdminAuthenticated] = useState(false);
   const [activePolicy, setActivePolicy] = useState<PolicyDocument | null>(null);
   const [policyAccepted, setPolicyAccepted] = useState(false);
 
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
-  const [cart, setCart] = useState<CartItem[]>([]);
+  const [categories, setCategories] = useState<CategoryItem[]>(DEFAULT_CATEGORIES);
+  const [promotions, setPromotions] = useState<PromotionCampaign[]>([]);
+  const [homepageSections, setHomepageSections] = useState<HomepageSectionConfig[]>(
+    DEFAULT_HOMEPAGE_SECTIONS
+  );
+  const [cart, setCart] = useState<CartItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('ms_local_cart');
+      return saved ? (JSON.parse(saved) as CartItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [wishlistIds, setWishlistIds] = useState<string[]>([]);
-  const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>([]);
+  const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('ms_recently_viewed');
+      return saved ? (JSON.parse(saved) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [orders, setOrders] = useState<Order[]>([]);
+  const [suborders, setSuborders] = useState<SellerSuborder[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [orderMessages, setOrderMessages] = useState<OrderMessage[]>([]);
   const [groupBuys, setGroupBuys] = useState<GroupBuyCampaign[]>([]);
   const [auctions, setAuctions] = useState<AuctionItem[]>([]);
@@ -114,10 +186,24 @@ export default function App() {
   const [sellerInbox, setSellerInbox] = useState<BootstrapResponse['sellerInbox']>([]);
   const [vipPackages, setVipPackages] = useState<VipPackage[]>([]);
   const [challenges, setChallenges] = useState<RewardChallenge[]>([]);
+  const [deliveryZones, setDeliveryZones] = useState<DeliveryZone[]>([]);
+  const [flashAnnouncements, setFlashAnnouncements] = useState<FlashAnnouncement[]>([]);
+  const [adBanners, setAdBanners] = useState<AdBanner[]>([]);
+  const [marketingIntegrations, setMarketingIntegrations] = useState<MarketingIntegration>({
+    adsensePubId: '',
+    adsenseSlotId: '',
+    adsenseApproved: false,
+    metaPixelId: '',
+    ga4Id: '',
+    gtmId: '',
+  });
   const [settings, setSettings] = useState<PlatformSettings>({
     platformCommissionPct: 10,
-    affiliateActivationFee: 15,
+    affiliateActivationFee: 5000,
     heroAnnouncement: 'Delivery Before Pay Across Kogi State · Verified Multi-Vendor Marketplace',
+    bankTransferBank: 'Access Bank Nigeria',
+    bankTransferAccountName: 'Mega Store Nigeria Ltd',
+    bankTransferAccountNumber: '0123456789',
   });
   const [configStatus, setConfigStatus] = useState<ServiceConfigStatus>({
     resendConfigured: false,
@@ -125,6 +211,7 @@ export default function App() {
     geminiConfigured: false,
   });
 
+  const [liveRevision, setLiveRevision] = useState(0);
   const [activeTab, setActiveTab] = useState<StorefrontTab>('for-you');
   const [activeSellerStoreId, setActiveSellerStoreId] = useState<string | null>(null);
   const [compareIds, setCompareIds] = useState<string[]>([]);
@@ -142,7 +229,6 @@ export default function App() {
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Email Password Reset Link Modal (?resetToken=...)
   const [urlResetToken, setUrlResetToken] = useState<string | null>(null);
   const [urlNewPassword, setUrlNewPassword] = useState('');
   const [urlResetSaving, setUrlResetSaving] = useState(false);
@@ -154,48 +240,61 @@ export default function App() {
     }, 3500);
   }, []);
 
-  const applyBootstrapData = useCallback((data: BootstrapResponse) => {
-    if (data.user) {
-      handleSetCurrentUser(data.user);
-    } else {
-      const persisted = getPersistedUser();
-      if (!persisted) {
-        setCurrentUser(null);
+  const applyBootstrapData = useCallback(
+    (data: BootstrapResponse) => {
+      if (data.user) {
+        handleSetCurrentUser(data.user);
+      } else {
+        const persisted = getPersistedUser();
+        if (!persisted) {
+          setCurrentUser(null);
+        }
       }
-    }
-    setAdminAuthenticated(data.adminAuthenticated);
-    if (data.activePolicy !== undefined) {
-      setActivePolicy(data.activePolicy);
-    }
-    if (typeof data.policyAccepted === 'boolean') {
-      setPolicyAccepted(data.policyAccepted);
-    }
-    setProducts(data.products);
-    setCart(data.cart);
-    setWishlistIds(data.wishlistIds);
-    setOrders(data.orders);
-    setOrderMessages(data.orderMessages);
-    setGroupBuys(data.groupBuys);
-    setAuctions(data.auctions);
-    setLiveSessions(data.liveSessions);
-    setSellers(data.sellers);
-    setPriceAlerts(data.priceAlerts);
-    setFollowedSellerIds(data.followedSellerIds);
-    setSellerInbox(data.sellerInbox);
-    setVipPackages(data.vipPackages);
-    setChallenges(data.challenges);
-    setSettings(data.settings);
-    setConfigStatus(data.configStatus);
-  }, []);
+      setAdminAuthenticated(data.adminAuthenticated);
+      if (data.activePolicy !== undefined) {
+        setActivePolicy(data.activePolicy);
+      }
+      if (typeof data.policyAccepted === 'boolean') {
+        setPolicyAccepted(data.policyAccepted);
+      }
+      setProducts(data.products);
+      if (data.categories) setCategories(data.categories);
+      if (data.promotions) setPromotions(data.promotions);
+      if (data.homepageSections) setHomepageSections(data.homepageSections);
+      if (Array.isArray(data.cart) && (data.user || data.cart.length > 0)) {
+        setCart(data.cart);
+      }
+      setWishlistIds(data.wishlistIds);
+      setOrders(data.orders);
+      if (data.suborders) setSuborders(data.suborders);
+      if (data.notifications) setNotifications(data.notifications);
+      setOrderMessages(data.orderMessages);
+      setGroupBuys(data.groupBuys);
+      setAuctions(data.auctions);
+      setLiveSessions(data.liveSessions);
+      setSellers(data.sellers);
+      setPriceAlerts(data.priceAlerts);
+      setFollowedSellerIds(data.followedSellerIds);
+      setSellerInbox(data.sellerInbox);
+      setVipPackages(data.vipPackages);
+      setChallenges(data.challenges);
+      if (data.deliveryZones) setDeliveryZones(data.deliveryZones);
+      if (data.flashAnnouncements) setFlashAnnouncements(data.flashAnnouncements);
+      if (data.adBanners) setAdBanners(data.adBanners);
+      if (data.marketingIntegrations) setMarketingIntegrations(data.marketingIntegrations);
+      setSettings(data.settings);
+      setConfigStatus(data.configStatus);
+    },
+    [handleSetCurrentUser]
+  );
 
   const refreshBootstrap = useCallback(async (): Promise<void> => {
     const data = await apiRequest<BootstrapResponse>('/api/bootstrap', {
-      useAdminToken: isHiddenAdminHash(),
+      useAdminToken: isHiddenAdminRoute(),
     });
     applyBootstrapData(data);
   }, [applyBootstrapData]);
 
-  // Real asynchronous application initialization + URL callbacks + genuine milestone progress
   const runInit = useCallback(async () => {
     setBootLoading(true);
     setBootError(null);
@@ -209,12 +308,15 @@ export default function App() {
       const paystackRef = params.get('paystack_ref');
       const sellerParam = params.get('seller');
       const groupParam = params.get('group');
+      const trackParam = params.get('track');
 
       if (sellerParam) {
         setActiveSellerStoreId(sellerParam);
         setActiveTab('seller-storefront');
       } else if (groupParam) {
         setActiveTab('mega-together');
+      } else if (trackParam) {
+        setActiveTab('track-order');
       }
 
       if (document.fonts && document.fonts.ready) {
@@ -229,10 +331,13 @@ export default function App() {
 
       if (verifyToken) {
         try {
-          const res = await apiRequest<{ verified: boolean; user: UserAccount }>('/api/auth/verify-email', {
-            method: 'POST',
-            body: JSON.stringify({ token: verifyToken }),
-          });
+          const res = await apiRequest<{ verified: boolean; user: UserAccount }>(
+            '/api/auth/verify-email',
+            {
+              method: 'POST',
+              body: JSON.stringify({ token: verifyToken }),
+            }
+          );
           handleSetCurrentUser(res.user);
           showToast('Email address verified successfully!');
         } catch (err) {
@@ -248,9 +353,11 @@ export default function App() {
 
       if (paystackRef) {
         try {
-          const res = await apiRequest<{ paid: boolean; orderId: string; verification?: { error?: string } }>(
-            `/api/payments/paystack/verify/${encodeURIComponent(paystackRef)}`
-          );
+          const res = await apiRequest<{
+            paid: boolean;
+            orderId: string;
+            verification?: { error?: string };
+          }>(`/api/payments/paystack/verify/${encodeURIComponent(paystackRef)}`);
           if (res.paid) {
             showToast(`Paystack payment confirmed for Order #${res.orderId}!`);
           } else {
@@ -282,7 +389,7 @@ export default function App() {
       setPolicyAccepted(Boolean(policyRes.accepted));
 
       setLoadingProgress(90);
-      setLoadingStatus('Syncing Mega Store products & account data...');
+      setLoadingStatus('Syncing Mega Store catalog & account data...');
 
       await refreshBootstrap();
 
@@ -300,23 +407,91 @@ export default function App() {
     } finally {
       setBootLoading(false);
     }
-  }, [refreshBootstrap, showToast]);
+  }, [handleSetCurrentUser, refreshBootstrap, showToast]);
 
   useEffect(() => {
     runInit();
   }, [runInit]);
 
-  // Sync hidden /#cyprian hash route
+  // Sync admin route hash/path
   useEffect(() => {
-    const onHashChange = () => {
-      setAppMode(isHiddenAdminHash() ? 'admin' : 'storefront');
+    const syncRoute = () => {
+      const admin = isHiddenAdminRoute();
+      setAppMode(admin ? 'admin' : 'storefront');
+      if (admin) {
+        setSplashDone(true);
+      }
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('hashchange', syncRoute);
+    window.addEventListener('popstate', syncRoute);
+    return () => {
+      window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('popstate', syncRoute);
+    };
   }, []);
+
+  // Real-time WebSocket updates for live tracking and notifications
+  useEffect(() => {
+    if (bootLoading) return;
+    let ws: WebSocket | null = null;
+    try {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'shipment:updated' || msg.type === 'gps:update') {
+            setLiveRevision((r) => r + 1);
+          } else if (msg.type === 'notification:new') {
+            setLiveRevision((r) => r + 1);
+            if (msg.notification) {
+              setNotifications((prev) => [msg.notification, ...prev.slice(0, 49)]);
+            }
+          }
+        } catch {
+          // ignore malformed messages
+        }
+      };
+    } catch {
+      // fallback polling works silently
+    }
+    return () => {
+      try {
+        ws?.close();
+      } catch {
+        // ignore
+      }
+    };
+  }, [bootLoading]);
+
+  const handleOpenAdminPanel = useCallback(async () => {
+    window.location.hash = '#/cyprian';
+    setAppMode('admin');
+    setSplashDone(true);
+    if (currentUser?.id === 'owner') {
+      try {
+        const res = await apiRequest<{ ok: boolean; adminToken?: string }>(
+          '/api/admin/unlock-session',
+          { method: 'POST' }
+        );
+        if (res.adminToken) {
+          setClientAdminToken(res.adminToken);
+          setAdminAuthenticated(true);
+        }
+      } catch {
+        // Owner can still enter password in gate
+      }
+    }
+    refreshBootstrap().catch(() => {});
+  }, [currentUser, refreshBootstrap]);
 
   const syncCartWithServer = async (nextCart: CartItem[]) => {
     setCart(nextCart);
+    try {
+      localStorage.setItem('ms_local_cart', JSON.stringify(nextCart));
+    } catch {
+      // ignore
+    }
     if (!currentUser) return;
     try {
       await apiRequest('/api/cart', {
@@ -333,6 +508,7 @@ export default function App() {
       setWishlistIds((prev) =>
         prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
       );
+      showToast('Updated Wishlist');
       return;
     }
     try {
@@ -347,24 +523,45 @@ export default function App() {
     }
   };
 
-  const handleAddToCart = async (productId: string, quantity = 1) => {
+  const handleAddToCart = async (
+    productId: string,
+    quantity = 1,
+    selectedColor?: string,
+    selectedSize?: string
+  ) => {
     const product = products.find((p) => p.id === productId);
     if (!product) return;
-    const existing = cart.find((i) => i.productId === productId && !i.savedForLater);
+    const existing = cart.find(
+      (i) =>
+        i.productId === productId &&
+        !i.savedForLater &&
+        (i.selectedColor || '') === (selectedColor || '') &&
+        (i.selectedSize || '') === (selectedSize || '')
+    );
     const nextCart = existing
       ? cart.map((i) =>
-          i.productId === productId && !i.savedForLater
-            ? { ...i, quantity: i.quantity + quantity }
-            : i
+          i === existing ? { ...i, quantity: i.quantity + quantity } : i
         )
-      : [...cart, { productId, quantity, savedForLater: false }];
+      : [
+          ...cart,
+          {
+            productId,
+            quantity,
+            savedForLater: false,
+            selectedColor,
+            selectedSize,
+          },
+        ];
     await syncCartWithServer(nextCart);
-    showToast(`Added ${product.name} to bag`);
+    showToast(`Added ${product.name} to cart`);
   };
 
   const handleAddBundleToCart = async () => {
-    await handleAddToCart('prod-jbuds-air', 1);
-    showToast('Smart Bundle added to your bag');
+    const firstProd = products[0];
+    if (firstProd) {
+      await handleAddToCart(firstProd.id, 1);
+    }
+    showToast('Smart Bundle added to your cart');
     setCartOpen(true);
   };
 
@@ -393,9 +590,15 @@ export default function App() {
 
   const handleSelectProduct = (product: Product) => {
     setSelectedProduct(product);
-    setRecentlyViewedIds((prev) =>
-      [product.id, ...prev.filter((id) => id !== product.id)].slice(0, 6)
-    );
+    setRecentlyViewedIds((prev) => {
+      const next = [product.id, ...prev.filter((id) => id !== product.id)].slice(0, 8);
+      try {
+        localStorage.setItem('ms_recently_viewed', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
   };
 
   const handleToggleCompare = (productId: string) => {
@@ -409,17 +612,28 @@ export default function App() {
     });
   };
 
-  const handleApplyPromo = (code: string | null) => {
+  const handleApplyPromo = async (code: string | null) => {
     if (!code) {
       setActivePromoCode(null);
       return;
     }
     const upper = code.trim().toUpperCase();
-    if (upper === 'ALEX15' || upper.startsWith('LIVE')) {
-      setActivePromoCode(upper);
-      showToast(`Code ${upper} applied`);
-    } else {
-      showToast('Invalid promo code — try ALEX15');
+    try {
+      const res = await apiRequest<{ valid: boolean; promotion?: { title?: string } }>(
+        '/api/coupons/validate',
+        {
+          method: 'POST',
+          body: JSON.stringify({ code: upper }),
+        }
+      );
+      if (res.valid) {
+        setActivePromoCode(upper);
+        showToast(`Promo code ${upper} applied${res.promotion?.title ? ` — ${res.promotion.title}` : ''}`);
+        return;
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Invalid or expired promo code.');
+      return;
     }
   };
 
@@ -466,8 +680,11 @@ export default function App() {
     kogiZone: string;
     deliveryFee: number;
     address: string;
-    paymentMethod: 'pay_on_delivery' | 'paystack';
+    paymentMethod: 'pay_on_delivery' | 'paystack' | 'bank_transfer';
     affiliateCode?: string;
+    bankTransferRef?: string;
+    bankTransferSender?: string;
+    bankTransferProof?: string;
   }) => {
     const activeBag = cart.filter((c) => !c.savedForLater);
     if (activeBag.length === 0) return { order: null };
@@ -490,8 +707,13 @@ export default function App() {
         }),
       });
       setActiveGroupId(null);
+      await syncCartWithServer(cart.filter((c) => c.savedForLater));
       await refreshBootstrap();
-      showToast(`Order #${res.order.id} placed!`);
+      showToast(
+        payload.paymentMethod === 'bank_transfer'
+          ? `Order #${res.order.id} submitted! Transfer proof is awaiting admin verification.`
+          : `Order #${res.order.id} placed!`
+      );
       return { order: res.order, paystackInit: res.paystackInit };
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Order submission failed.');
@@ -572,7 +794,7 @@ export default function App() {
         method: 'POST',
       });
       handleSetCurrentUser(res.user);
-      showToast(`Affiliate commission fee ($${settings.affiliateActivationFee}) paid!`);
+      showToast(`Affiliate commission fee (${formatNaira(settings.affiliateActivationFee)}) paid!`);
       await refreshBootstrap();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Activation failed.');
@@ -602,7 +824,7 @@ export default function App() {
     }
   };
 
-  const handleToggleAiPrivacy = async (consent: boolean) => {
+  const handleTogglePrivacyConsent = async (consent: boolean) => {
     if (!currentUser) return;
     try {
       const res = await apiRequest<{ user: UserAccount }>('/api/account/privacy', {
@@ -610,7 +832,7 @@ export default function App() {
         body: JSON.stringify({ aiPrivacyConsent: consent }),
       });
       handleSetCurrentUser(res.user);
-      showToast(consent ? 'Personalized AI enabled' : 'AI personalization paused');
+      showToast(consent ? 'Personalized recommendations enabled' : 'Recommendation history paused');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to save privacy choice.');
     }
@@ -623,11 +845,11 @@ export default function App() {
       await handleAddToCart(gb.productId, 1);
     }
     setCartOpen(true);
-    showToast(`Group price $${gb.groupPrice.toFixed(2)} applied at checkout!`);
+    showToast(`Group price ${formatNaira(gb.groupPrice)} applied at checkout!`);
   };
 
   const handleExitAdmin = () => {
-    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    window.history.replaceState(null, '', '/');
     setAppMode('storefront');
   };
 
@@ -635,6 +857,16 @@ export default function App() {
     handleSetCurrentUser(account);
     showToast(toastMessage);
     await refreshBootstrap();
+  };
+
+  const handleContinueAsGuest = () => {
+    setGuestBrowsing(true);
+    try {
+      localStorage.setItem('ms_guest_browsing', 'true');
+    } catch {
+      // ignore
+    }
+    showToast('Shopping as Guest · Sign in anytime to sync rewards & history');
   };
 
   const handleLogout = async () => {
@@ -668,9 +900,15 @@ export default function App() {
 
   return (
     <>
+      <AdsAnalyticsLoader config={marketingIntegrations} />
+
       {appMode === 'admin' ? (
         <AdminPanelView
           products={products}
+          categories={categories}
+          promotions={promotions}
+          homepageSections={homepageSections}
+          suborders={suborders}
           wishlistIds={wishlistIds}
           vipPackages={vipPackages}
           settings={settings}
@@ -708,24 +946,33 @@ export default function App() {
           policy={activePolicy}
           onAccepted={async () => {
             setPolicyAccepted(true);
-            showToast(`Mega Store Policy v${activePolicy.version} accepted`);
+            showToast('Mega Store Customer Policy accepted');
             await refreshBootstrap().catch(() => {});
           }}
         />
-      ) : !currentUser ? (
+      ) : !currentUser && !guestBrowsing ? (
         <WelcomeAuthLanding
           configStatus={configStatus}
           activePolicy={activePolicy}
           onAuthenticated={handleUserAuthenticated}
+          onContinueAsGuest={handleContinueAsGuest}
         />
       ) : (
         <StorefrontView
           products={products}
+          categories={categories}
+          promotions={promotions}
+          homepageSections={homepageSections}
+          adBanners={adBanners}
+          flashAnnouncements={flashAnnouncements}
+          notifications={notifications}
+          suborders={suborders}
+          liveRevision={liveRevision}
           wishlistIds={wishlistIds}
           recentlyViewedIds={recentlyViewedIds}
           cartCount={cartCount}
-          rewardsPoints={currentUser.rewardsPoints ?? 250}
-          birthdayClaimed={Boolean(currentUser.birthdayClaimed)}
+          rewardsPoints={currentUser?.rewardsPoints ?? 0}
+          birthdayClaimed={Boolean(currentUser?.birthdayClaimed)}
           activePromoCode={activePromoCode}
           orders={orders}
           orderMessages={orderMessages}
@@ -748,6 +995,7 @@ export default function App() {
             setActiveSellerStoreId(sid);
             setActiveTab('seller-storefront');
           }}
+          onOpenAdminPanel={handleOpenAdminPanel}
           onOpenAuth={(mode) => {
             setAuthModalMode(mode);
             setAuthModalOpen(true);
@@ -768,7 +1016,7 @@ export default function App() {
           onPayAffiliateFee={handlePayAffiliateFee}
           onCopyAffiliateLink={handleCopyAffiliateLink}
           onToggleFollowSeller={handleToggleFollowSeller}
-          onToggleAiPrivacy={handleToggleAiPrivacy}
+          onToggleAiPrivacy={handleTogglePrivacyConsent}
           onUserUpdated={handleSetCurrentUser}
           onRefreshBootstrap={refreshBootstrap}
           onClaimGroupOrder={handleClaimGroupOrder}
@@ -794,6 +1042,8 @@ export default function App() {
         activePromoCode={activePromoCode}
         activeAffiliateCode={activeAffiliateCode}
         configStatus={configStatus}
+        settings={settings}
+        deliveryZones={deliveryZones}
         onUpdateQty={handleUpdateCartQty}
         onToggleSavedForLater={handleToggleSavedForLater}
         onRemoveItem={handleRemoveCartItem}
@@ -804,6 +1054,7 @@ export default function App() {
 
       <ProductDetailModal
         product={selectedProduct}
+        allProducts={products}
         currentUser={currentUser}
         isWishlisted={selectedProduct ? wishlistIds.includes(selectedProduct.id) : false}
         isCompared={selectedProduct ? compareIds.includes(selectedProduct.id) : false}
@@ -811,6 +1062,7 @@ export default function App() {
           selectedProduct ? followedSellerIds.includes(selectedProduct.sellerId) : false
         }
         onClose={() => setSelectedProduct(null)}
+        onSelectProduct={handleSelectProduct}
         onToggleWishlist={handleToggleWishlist}
         onAddToCart={handleAddToCart}
         onToggleCompare={handleToggleCompare}
@@ -823,7 +1075,6 @@ export default function App() {
         onToast={showToast}
       />
 
-      {/* Password Reset Completion Modal from Email Link (?resetToken=...) */}
       {urlResetToken && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <form

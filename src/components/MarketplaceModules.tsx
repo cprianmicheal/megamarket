@@ -1,48 +1,58 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AlertCircle,
   BadgeCheck,
+  Bell,
   BellRing,
-  Camera,
   CheckCircle2,
   Clock,
+  Cookie,
+  Copy,
   Eye,
+  Flame,
   Gavel,
+  Gift,
   GitCompare,
+  HelpCircle,
   Lock,
   Mail,
   MapPin,
   MessageSquare,
+  Package,
   PackageCheck,
+  Plus,
   Radio,
   Send,
   Share2,
   ShieldCheck,
   ShoppingBag,
-  Sparkles,
   Star,
   Store,
+  Tag,
   Trash2,
   Truck,
-  Upload,
   Users,
   Video,
   X,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { formatNaira } from '../lib/currency';
 import {
   AuctionItem,
   GroupBuyCampaign,
   LiveSession,
+  NotificationItem,
   Order,
   OrderStatus,
   PriceAlert,
   Product,
+  PromotionCampaign,
   SellerSuborder,
   SellerSummary,
   ServiceConfigStatus,
+  SupportTicket,
   UserAccount,
 } from '../types/store';
+import { OrderInvoiceButton } from './AdminAdvancedModules';
 import { ProductArtwork } from './ProductArtwork';
 import { ProfilePhotoUploader } from './ProfilePhotoUploader';
 
@@ -68,314 +78,133 @@ function useCountdown(targetIso: string): string {
   return label;
 }
 
-// ── 1. MEGA AI SHOPPING ASSISTANT & VISUAL SEARCH ───────────────────────────
-export const MegaAiVisualSearchView: React.FC<{
+// ── 1. PROMOTIONS, FLASH SALES, BUY 2 GET 1 & COUPONS SHOWCASE ───────────────
+export const PromotionsShowcaseView: React.FC<{
   products: Product[];
-  currentUser: UserAccount | null;
-  configStatus: ServiceConfigStatus;
+  promotions: PromotionCampaign[];
+  activePromoCode: string | null;
   onSelectProduct: (p: Product) => void;
   onAddToCart: (productId: string, qty?: number) => void;
-  onTogglePrivacy: (consent: boolean) => void;
+  onApplyPromo: (code: string) => void;
+  onToast: (msg: string) => void;
 }> = ({
   products,
-  currentUser,
-  configStatus,
+  promotions,
+  activePromoCode,
   onSelectProduct,
   onAddToCart,
-  onTogglePrivacy,
+  onApplyPromo,
+  onToast,
 }) => {
-  const [query, setQuery] = useState('');
-  const [budgetMax, setBudgetMax] = useState('');
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiError, setAiError] = useState<string | null>(null);
-  const [aiResult, setAiResult] = useState<{
-    answer: string;
-    recommendedProductIds: string[];
-    comparisonNote?: string;
-  } | null>(null);
-
-  const [visualLoading, setVisualLoading] = useState(false);
-  const [visualError, setVisualError] = useState<string | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [visualResult, setVisualResult] = useState<{
-    detectedItem: string;
-    visualAttributes: string[];
-    matchedProductIds: string[];
-  } | null>(null);
-
-  const askAi = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!query.trim()) return;
-    setAiLoading(true);
-    setAiError(null);
-    try {
-      const res = await apiRequest<{
-        answer: string;
-        recommendedProductIds: string[];
-        comparisonNote?: string;
-      }>('/api/ai/assistant', {
-        method: 'POST',
-        body: JSON.stringify({
-          query: query.trim(),
-          budgetMax: budgetMax ? Number(budgetMax) : undefined,
-        }),
-      });
-      setAiResult(res);
-    } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Unable to reach Mega AI.');
-    } finally {
-      setAiLoading(false);
-    }
-  };
-
-  const handleImageUpload = (file: File | undefined) => {
-    if (!file) return;
-    setVisualError(null);
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = String(reader.result || '');
-      setPreviewUrl(dataUrl);
-      setVisualLoading(true);
-      try {
-        const res = await apiRequest<{
-          detectedItem: string;
-          visualAttributes: string[];
-          matchedProductIds: string[];
-        }>('/api/ai/visual-search', {
-          method: 'POST',
-          body: JSON.stringify({ imageDataUrl: dataUrl }),
-        });
-        setVisualResult(res);
-      } catch (err) {
-        setVisualError(err instanceof Error ? err.message : 'Visual search failed.');
-      } finally {
-        setVisualLoading(false);
-      }
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const aiMatchedProducts = (aiResult?.recommendedProductIds || [])
-    .map((id) => products.find((p) => p.id === id))
-    .filter((p): p is Product => Boolean(p));
-
-  const visualMatchedProducts = (visualResult?.matchedProductIds || [])
-    .map((id) => products.find((p) => p.id === id))
-    .filter((p): p is Product => Boolean(p));
+  const activePromos = promotions.filter((pr) => pr.isActive);
+  const flashDeals = products.filter((p) => p.isFlashSale || (p.originalPrice && p.originalPrice > p.price));
 
   return (
     <section className="space-y-6">
-      <div className="rounded-2xl border border-[#ff6b00]/35 bg-gradient-to-r from-[#0a1d4e] via-[#10296d] to-[#08173e] p-5 flex flex-wrap items-center justify-between gap-4">
+      <div className="rounded-2xl border border-[#ff6b00]/35 bg-gradient-to-r from-[#0a1d4e] via-[#10296d] to-[#08173e] p-6 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="inline-flex items-center gap-2 text-xs font-bold text-[#ff9d52]">
-            <Sparkles className="h-4 w-4" />
-            <span>Mega AI Intelligent Assistant &amp; Visual Search</span>
+            <Flame className="h-4 w-4" />
+            <span>Mega Store Deals, Flash Sales &amp; Promotional Campaigns</span>
           </div>
           <h2 className="font-display text-2xl font-bold text-white">
-            Ask Mega AI or Upload Any Product Photo
+            Active Coupons, Buy 2 Get 1 &amp; Naira Markdowns
           </h2>
           <p className="text-xs text-slate-300">
-            Natural-language shopping advice, budget matching, product comparisons, and visual photo search.
+            Claim official marketplace coupon codes, bundle discounts, and time-limited flash sales.
           </p>
         </div>
-
-        {currentUser && (
-          <label className="flex items-center gap-2.5 rounded-xl border border-white/15 bg-[#061233] px-3.5 py-2 text-xs text-slate-200 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={currentUser.aiPrivacyConsent !== false}
-              onChange={(e) => onTogglePrivacy(e.target.checked)}
-              className="h-4 w-4 accent-[#ff6b00]"
-            />
-            <span>Allow shopping history personalization</span>
-          </label>
-        )}
       </div>
 
-      {!configStatus.geminiConfigured && (
-        <div className="flex items-start gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 p-3.5 text-xs text-amber-200">
-          <AlertCircle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
-          <span>
-            AI engine requires <strong>GEMINI_API_KEY</strong> in Settings &gt; Secrets to answer live queries.
-          </span>
+      {/* Active Promotional Campaigns */}
+      {activePromos.length > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {activePromos.map((promo) => (
+            <div
+              key={promo.id}
+              className="rounded-2xl border border-[#ff6b00]/30 bg-[#0a1d4e] p-5 flex flex-col justify-between space-y-3"
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="rounded-md bg-[#ff6b00]/20 px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#ff9d52]">
+                    {promo.type.replace(/_/g, ' ')}
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    Ends {new Date(promo.endAt).toLocaleDateString()}
+                  </span>
+                </div>
+                <h3 className="font-display text-lg font-bold text-white">{promo.title}</h3>
+                {promo.subtitle && <p className="text-xs text-slate-300">{promo.subtitle}</p>}
+                {promo.minOrderAmount ? (
+                  <p className="text-[11px] text-emerald-300">
+                    Min order: {formatNaira(promo.minOrderAmount, 0)}
+                  </p>
+                ) : null}
+              </div>
+
+              {promo.code ? (
+                <div className="flex items-center gap-2 pt-2 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => onApplyPromo(promo.code!)}
+                    className={`flex-1 rounded-xl py-2 text-xs font-bold ${
+                      activePromoCode === promo.code
+                        ? 'bg-emerald-500 text-[#061233]'
+                        : 'bg-[#ff6b00] text-white'
+                    }`}
+                  >
+                    {activePromoCode === promo.code
+                      ? `Applied: ${promo.code}`
+                      : `Apply Code ${promo.code}`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(promo.code!).catch(() => {});
+                      onToast(`Copied promo code ${promo.code}`);
+                    }}
+                    className="rounded-xl border border-white/15 bg-[#061233] p-2 text-slate-200"
+                    title="Copy coupon code"
+                  >
+                    <Copy className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#ff9d52] pt-2 border-t border-white/10">
+                  <Gift className="h-4 w-4" />
+                  <span>Applied automatically on qualifying orders</span>
+                </div>
+              )}
+            </div>
+          ))}
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Mega AI Assistant */}
-        <div className="lg:col-span-6 rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-4">
-          <div className="flex items-center gap-2 font-display text-lg font-bold text-white">
-            <Sparkles className="h-5 w-5 text-[#ff6b00]" />
-            <span>Mega AI Shopping Concierge</span>
-          </div>
-
-          <form onSubmit={askAi} className="space-y-3">
-            <textarea
-              rows={3}
-              required
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="e.g. Compare Beats Studio3 and JBL Pulse 360, or suggest wireless headphones under $300..."
-              className="w-full rounded-xl border border-white/15 bg-[#061233] p-3 text-sm text-white placeholder:text-slate-400 focus:border-[#ff6b00] focus:outline-none"
-            />
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="number"
-                min={5}
-                value={budgetMax}
-                onChange={(e) => setBudgetMax(e.target.value)}
-                placeholder="Max Budget ($)"
-                className="w-36 rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white focus:border-[#ff6b00] focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={aiLoading}
-                className="flex-1 rounded-xl bg-[#ff6b00] px-4 py-2 text-xs font-bold text-white"
-              >
-                {aiLoading ? 'Analyzing Mega Store Catalog...' : 'Ask Mega AI'}
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-1.5 text-[11px]">
-              {[
-                'Best audio gift under $250',
-                'Compare Apple Watch vs Apex Watch',
-                'Top Kogi Pay-on-Delivery deals',
-              ].map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => setQuery(preset)}
-                  className="rounded-lg border border-white/15 bg-[#061233] px-2.5 py-1 text-slate-200"
-                >
-                  {preset}
-                </button>
-              ))}
-            </div>
-          </form>
-
-          {aiError && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/15 p-3 text-xs text-rose-200">
-              {aiError}
-            </div>
-          )}
-
-          {aiResult && (
-            <div className="space-y-3 rounded-xl border border-white/15 bg-[#061233] p-4">
-              <p className="text-xs sm:text-sm text-slate-100 leading-relaxed">{aiResult.answer}</p>
-              {aiResult.comparisonNote && (
-                <div className="rounded-lg border border-[#ff6b00]/35 bg-[#0a1d4e] p-2.5 text-xs text-[#ff9d52]">
-                  <strong>Comparison Tip:</strong> {aiResult.comparisonNote}
-                </div>
-              )}
-              {aiMatchedProducts.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2">
-                  {aiMatchedProducts.map((p) => (
-                    <div
-                      key={p.id}
-                      className="rounded-xl border border-white/10 bg-[#0a1d4e] p-2 space-y-2"
-                    >
-                      <button
-                        type="button"
-                        data-no-white-hover="true"
-                        onClick={() => onSelectProduct(p)}
-                        className="block w-full aspect-[4/3] overflow-hidden rounded-lg"
-                      >
-                        <ProductArtwork
-                          artworkType={p.artworkType}
-                          imageUrl={p.imageUrl}
-                          alt={p.name}
-                          className="h-full w-full"
-                        />
-                      </button>
-                      <div className="text-[11px] font-semibold text-white truncate">{p.name}</div>
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-mono-num text-xs font-bold text-[#ff9d52]">
-                          ${p.price}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onAddToCart(p.id, 1)}
-                          className="rounded bg-[#ff6b00] px-2 py-0.5 text-[10px] font-bold text-white"
-                        >
-                          + Add
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+      {/* Markdown & Flash Deal Grid */}
+      <div className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
+            <Tag className="h-4 w-4 text-[#ff6b00]" />
+            <span>Top Discounted Marketplace Deals ({flashDeals.length})</span>
+          </h3>
         </div>
-
-        {/* Mega Visual Search */}
-        <div className="lg:col-span-6 rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-4">
-          <div className="flex items-center gap-2 font-display text-lg font-bold text-white">
-            <Camera className="h-5 w-5 text-[#ff6b00]" />
-            <span>Mega Visual Photo Search</span>
-          </div>
-
-          <label className="flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[#ff6b00]/50 bg-[#061233] p-6 text-center cursor-pointer hover:border-[#ff6b00]">
-            <Upload className="h-7 w-7 text-[#ff6b00]" />
-            <span className="text-xs font-semibold text-white">
-              Upload a product photo (PNG, JPG, WEBP)
-            </span>
-            <span className="text-[11px] text-slate-400">
-              Mega Visual Search identifies the item and finds matching products in our catalog
-            </span>
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              className="hidden"
-              onChange={(e) => handleImageUpload(e.target.files?.[0])}
-            />
-          </label>
-
-          {previewUrl && (
-            <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#061233] p-3">
-              <img
-                src={previewUrl}
-                alt="Uploaded query"
-                className="h-16 w-16 rounded-lg object-cover border border-white/15"
-              />
-              <div className="text-xs space-y-1">
-                <div className="font-semibold text-white">
-                  {visualLoading ? 'Scanning image with Mega AI...' : visualResult?.detectedItem || 'Image uploaded'}
-                </div>
-                {visualResult?.visualAttributes && (
-                  <div className="flex flex-wrap gap-1">
-                    {visualResult.visualAttributes.slice(0, 4).map((attr) => (
-                      <span
-                        key={attr}
-                        className="rounded bg-[#0a1d4e] px-2 py-0.5 text-[10px] text-[#ff9d52]"
-                      >
-                        {attr}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {visualError && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/15 p-3 text-xs text-rose-200">
-              {visualError}
-            </div>
-          )}
-
-          {visualMatchedProducts.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {visualMatchedProducts.map((p) => (
-                <div
-                  key={p.id}
-                  className="rounded-xl border border-white/10 bg-[#061233] p-2 space-y-2"
-                >
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {flashDeals.slice(0, 12).map((p) => {
+            const pct =
+              p.originalPrice && p.originalPrice > p.price
+                ? Math.round(((p.originalPrice - p.price) / p.originalPrice) * 100)
+                : 0;
+            return (
+              <article
+                key={p.id}
+                className="rounded-xl border border-white/15 bg-[#061233] overflow-hidden flex flex-col justify-between"
+              >
+                <div className="relative h-40">
                   <button
                     type="button"
                     data-no-white-hover="true"
                     onClick={() => onSelectProduct(p)}
-                    className="block w-full aspect-[4/3] overflow-hidden rounded-lg"
+                    className="h-full w-full block"
                   >
                     <ProductArtwork
                       artworkType={p.artworkType}
@@ -384,23 +213,42 @@ export const MegaAiVisualSearchView: React.FC<{
                       className="h-full w-full"
                     />
                   </button>
-                  <div className="text-[11px] font-semibold text-white truncate">{p.name}</div>
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="font-mono-num text-xs font-bold text-[#ff9d52]">
-                      ${p.price}
+                  {pct > 0 && (
+                    <span className="absolute left-2 top-2 rounded bg-[#ff6b00] px-2 py-0.5 text-[10px] font-bold text-white">
+                      -{pct}% OFF
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onAddToCart(p.id, 1)}
-                      className="rounded bg-[#ff6b00] px-2 py-0.5 text-[10px] font-bold text-white"
-                    >
-                      + Add
-                    </button>
-                  </div>
+                  )}
                 </div>
-              ))}
-            </div>
-          )}
+                <div className="p-3 space-y-2">
+                  <button
+                    type="button"
+                    data-no-white-hover="true"
+                    onClick={() => onSelectProduct(p)}
+                    className="text-left text-xs font-bold text-white line-clamp-2"
+                  >
+                    {p.name}
+                  </button>
+                  <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                    <span className="font-mono-num text-sm font-bold text-[#ff9d52]">
+                      {formatNaira(p.price, 0)}
+                    </span>
+                    {p.originalPrice && (
+                      <span className="text-[11px] text-slate-400 line-through">
+                        {formatNaira(p.originalPrice, 0)}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onAddToCart(p.id, 1)}
+                    className="w-full rounded-lg bg-[#ff6b00] py-1.5 text-xs font-bold text-white"
+                  >
+                    + Add to Cart
+                  </button>
+                </div>
+              </article>
+            );
+          })}
         </div>
       </div>
     </section>
@@ -420,7 +268,7 @@ const GroupBuyCard: React.FC<{
   const pct = Math.min(100, Math.round((count / gb.targetParticipants) * 100));
   const joined = currentUser ? gb.participants.some((p) => p.userId === currentUser.id) : false;
   const shareText = encodeURIComponent(
-    `Join my Mega Together Group Buy for ${gb.productName} at $${gb.groupPrice}! Link: ${window.location.origin}/?group=${gb.id}`
+    `Join my Mega Together Group Buy for ${gb.productName} at ${formatNaira(gb.groupPrice)}! Link: ${window.location.origin}/?group=${gb.id}`
   );
 
   return (
@@ -446,10 +294,10 @@ const GroupBuyCard: React.FC<{
           <h4 className="text-sm font-bold text-white truncate">{gb.productName}</h4>
           <div className="flex items-baseline gap-2 tabular-nums">
             <span className="font-mono-num text-base font-bold text-[#ff9d52]">
-              ${gb.groupPrice.toFixed(2)}
+              {formatNaira(gb.groupPrice)}
             </span>
             <span className="text-xs text-slate-400 line-through">
-              ${gb.originalPrice.toFixed(2)}
+              {formatNaira(gb.originalPrice)}
             </span>
           </div>
           <div className="text-[11px] text-slate-300">
@@ -480,7 +328,7 @@ const GroupBuyCard: React.FC<{
             onClick={() => onClaimGroupOrder(gb)}
             className="flex-1 rounded-xl bg-emerald-500 py-2 text-xs font-bold text-[#061233]"
           >
-            Order at Group Price (${gb.groupPrice.toFixed(2)})
+            Order at Group Price ({formatNaira(gb.groupPrice)})
           </button>
         ) : (
           <button
@@ -588,7 +436,7 @@ export const MegaTogetherView: React.FC<{
           >
             {products.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name} (${p.price})
+                {p.name} ({formatNaira(p.price, 0)})
               </option>
             ))}
           </select>
@@ -666,7 +514,7 @@ const AuctionCard: React.FC<{
           <div>
             <div className="text-slate-400">Current Highest Bid</div>
             <div className="font-mono-num text-lg font-bold text-emerald-400">
-              ${auction.currentBid.toFixed(2)}
+              {formatNaira(auction.currentBid)}
             </div>
           </div>
           <div className="text-right">
@@ -682,7 +530,7 @@ const AuctionCard: React.FC<{
             {auction.bids.slice(0, 3).map((b) => (
               <div key={b.id} className="flex justify-between">
                 <span>{b.userName}</span>
-                <span className="font-mono-num text-[#ff9d52]">${b.amount.toFixed(2)}</span>
+                <span className="font-mono-num text-[#ff9d52]">{formatNaira(b.amount)}</span>
               </div>
             ))}
           </div>
@@ -698,17 +546,17 @@ const AuctionCard: React.FC<{
           <input
             type="number"
             min={minNext}
-            step={1}
+            step={100}
             value={bidAmount}
             onChange={(e) => setBidAmount(e.target.value)}
-            className="w-24 rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs font-mono-num text-white"
+            className="w-28 rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs font-mono-num text-white"
           />
           <button
             type="button"
             onClick={() => onPlaceBid(auction.id, Number(bidAmount))}
             className="flex-1 rounded-xl bg-[#ff6b00] py-2 text-xs font-bold text-white"
           >
-            Place Bid (Min ${minNext})
+            Place Bid (Min {formatNaira(minNext, 0)})
           </button>
         </div>
       )}
@@ -726,7 +574,7 @@ export const MegaAuctionView: React.FC<{
   const isSeller = currentUser?.role === 'seller' || currentUser?.role === 'both';
   const myProducts = products.filter((p) => p.sellerId === currentUser?.id);
   const [prodId, setProdId] = useState(myProducts[0]?.id || products[0]?.id || '');
-  const [startPrice, setStartPrice] = useState('120');
+  const [startPrice, setStartPrice] = useState('25000');
 
   const handlePlaceBid = async (auctionId: string, amount: number) => {
     if (!currentUser) {
@@ -739,7 +587,7 @@ export const MegaAuctionView: React.FC<{
         body: JSON.stringify({ amount }),
       });
       await onRefresh();
-      onToast(`Bid of $${amount.toFixed(2)} placed!`);
+      onToast(`Bid of ${formatNaira(amount)} placed!`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Bid rejected.');
     }
@@ -752,8 +600,8 @@ export const MegaAuctionView: React.FC<{
         method: 'POST',
         body: JSON.stringify({
           productId: prodId,
-          startPrice: Number(startPrice) || 100,
-          minIncrement: 10,
+          startPrice: Number(startPrice) || 25000,
+          minIncrement: 1000,
           durationHours: 24,
         }),
       });
@@ -795,11 +643,11 @@ export const MegaAuctionView: React.FC<{
             </select>
             <input
               type="number"
-              min={5}
+              min={500}
               value={startPrice}
               onChange={(e) => setStartPrice(e.target.value)}
-              placeholder="Start ($)"
-              className="w-24 rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+              placeholder="Start (₦)"
+              className="w-28 rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
             />
             <button
               type="submit"
@@ -1001,7 +849,7 @@ export const MegaLiveView: React.FC<{
                 >
                   <ShoppingBag className="h-4 w-4" />
                   <span>
-                    Buy Pinned: {activeSession.productName} (${activeSession.productPrice})
+                    Buy Pinned: {activeSession.productName} ({formatNaira(activeSession.productPrice, 0)})
                   </span>
                 </button>
               </div>
@@ -1075,27 +923,44 @@ export const MegaLiveView: React.FC<{
   );
 };
 
-// ── 5. CUSTOMER ACCOUNT & SECURITY SETTINGS ─────────────────────────────────
+// ── 5. CUSTOMER ACCOUNT, ORDERS, REVIEWS, SUPPORT, NOTIFICATIONS & SECURITY ──
+interface PendingReviewEntry {
+  productId: string;
+  productName: string;
+  orderId: string;
+  orderedAt: string;
+  imageUrl?: string;
+}
+
 export const AccountSettingsView: React.FC<{
   currentUser: UserAccount;
   priceAlerts: PriceAlert[];
   orders: Order[];
+  notifications?: NotificationItem[];
   configStatus: ServiceConfigStatus;
   onUserUpdated: (user: UserAccount) => void;
   onRefresh: () => Promise<void>;
+  onTrackOrder?: (trackingCode: string) => void;
   onToast: (msg: string) => void;
 }> = ({
   currentUser,
   priceAlerts,
   orders,
+  notifications = [],
   configStatus,
   onUserUpdated,
   onRefresh,
+  onTrackOrder,
   onToast,
 }) => {
+  const [acctTab, setAcctTab] = useState<
+    'profile' | 'orders' | 'reviews' | 'notifications' | 'support' | 'security'
+  >('profile');
+
   const [fullName, setFullName] = useState(currentUser.fullName);
   const [phone, setPhone] = useState(currentUser.phone);
-  const [address, setAddress] = useState(currentUser.deliveryAddresses?.[0] || '');
+  const [addresses, setAddresses] = useState<string[]>(currentUser.deliveryAddresses || []);
+  const [newAddress, setNewAddress] = useState('');
   const [verifyCode, setVerifyCode] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [currPass, setCurrPass] = useState('');
@@ -1103,22 +968,83 @@ export const AccountSettingsView: React.FC<{
   const [disputeOrderId, setDisputeOrderId] = useState(orders[0]?.id || '');
   const [disputeReason, setDisputeReason] = useState('');
 
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // Pending Reviews
+  const [pendingReviews, setPendingReviews] = useState<PendingReviewEntry[]>([]);
+  const [reviewRating, setReviewRating] = useState<Record<string, number>>({});
+  const [reviewComment, setReviewComment] = useState<Record<string, string>>({});
+
+  // Support Tickets
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [tktSubject, setTktSubject] = useState('');
+  const [tktCategory, setTktCategory] = useState('Order Support');
+  const [tktOrderId, setTktOrderId] = useState(orders[0]?.id || '');
+  const [tktMessage, setTktMessage] = useState('');
+
+  // Cookie Preferences
+  const [cookiePrefs, setCookiePrefs] = useState({
+    essential: true,
+    analytics: true,
+    marketing: true,
+  });
+
+  useEffect(() => {
+    setAddresses(currentUser.deliveryAddresses || []);
+  }, [currentUser.deliveryAddresses]);
+
+  useEffect(() => {
+    if (acctTab === 'reviews') {
+      apiRequest<{ pendingReviews?: PendingReviewEntry[]; pendingItems?: PendingReviewEntry[] }>(
+        '/api/account/pending-reviews'
+      )
+        .then((res) => setPendingReviews(res.pendingReviews || res.pendingItems || []))
+        .catch(() => {});
+    }
+    if (acctTab === 'support') {
+      apiRequest<{ tickets: SupportTicket[] }>('/api/support-tickets')
+        .then((res) => setTickets(res.tickets || []))
+        .catch(() => {});
+    }
+    if (acctTab === 'security') {
+      apiRequest<{ essential?: boolean; analytics?: boolean; marketing?: boolean; preferences?: { essential?: boolean; analytics?: boolean; marketing?: boolean } }>(
+        '/api/cookie-preferences'
+      )
+        .then((res) => {
+          const p = res.preferences || res;
+          setCookiePrefs({
+            essential: true,
+            analytics: p.analytics !== false,
+            marketing: p.marketing !== false,
+          });
+        })
+        .catch(() => {});
+    }
+  }, [acctTab]);
+
+  const unreadNotifications = notifications.filter((n) => !n.isRead).length;
+
+  const persistAddresses = async (nextAddresses: string[], msg: string) => {
     try {
       const res = await apiRequest<{ user: UserAccount }>('/api/account/profile', {
         method: 'PATCH',
         body: JSON.stringify({
-          fullName: fullName.trim(),
+          fullName: fullName.trim() || currentUser.fullName,
           phone: phone.trim(),
-          deliveryAddresses: address.trim() ? [address.trim()] : [],
+          deliveryAddresses: nextAddresses,
         }),
       });
       onUserUpdated(res.user);
-      onToast('Profile & delivery address saved!');
+      setAddresses(nextAddresses);
+      onToast(msg);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Unable to save profile.');
+      onToast(err instanceof Error ? err.message : 'Unable to save address.');
     }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newAddress.trim() ? [...addresses, newAddress.trim()] : addresses;
+    await persistAddresses(cleaned, 'Profile & saved delivery addresses updated!');
+    if (newAddress.trim()) setNewAddress('');
   };
 
   const handleResendVerify = async () => {
@@ -1128,7 +1054,7 @@ export const AccountSettingsView: React.FC<{
         { method: 'POST' }
       );
       if (res.emailDispatch?.status === 'not_configured') {
-        onToast('Resend email not configured. Add RESEND_API_KEY in Settings > Secrets.');
+        onToast('Email service not configured. Add SMTP or RESEND_API_KEY in Settings > Secrets.');
       } else {
         onToast('Verification email sent to your inbox!');
       }
@@ -1166,7 +1092,7 @@ export const AccountSettingsView: React.FC<{
       onToast(
         res.emailDispatch?.status === 'sent'
           ? 'Confirmation link & code sent to your new email!'
-          : 'Configure RESEND_API_KEY in Settings > Secrets to send confirmation email.'
+          : 'Configure SMTP/RESEND_API_KEY in Settings > Secrets to send confirmation email.'
       );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not change email.');
@@ -1202,273 +1128,752 @@ export const AccountSettingsView: React.FC<{
     }
   };
 
+  const handleSubmitPendingReview = async (item: PendingReviewEntry) => {
+    const rating = reviewRating[item.productId] || 5;
+    const comment = (reviewComment[item.productId] || '').trim() || 'Great product quality and fast Kogi delivery!';
+    try {
+      await apiRequest(`/api/products/${item.productId}/reviews`, {
+        method: 'POST',
+        body: JSON.stringify({ rating, comment }),
+      });
+      setPendingReviews((prev) => prev.filter((x) => x.productId !== item.productId));
+      await onRefresh();
+      onToast(`Thank you! Review posted for ${item.productName}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to post review.');
+    }
+  };
+
+  const handleMarkNotificationsRead = async (id?: string) => {
+    try {
+      await apiRequest('/api/notifications/read', {
+        method: 'PATCH',
+        body: JSON.stringify(id ? { id } : {}),
+      });
+      await onRefresh();
+      onToast(id ? 'Notification marked read' : 'All notifications marked read');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to update notifications.');
+    }
+  };
+
+  const handleSubmitTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/support-tickets', {
+        method: 'POST',
+        body: JSON.stringify({
+          userName: currentUser.fullName,
+          userEmail: currentUser.email,
+          subject: tktSubject.trim(),
+          category: tktCategory,
+          orderId: tktOrderId.trim(),
+          message: tktMessage.trim(),
+        }),
+      });
+      setTktSubject('');
+      setTktMessage('');
+      const res = await apiRequest<{ tickets: SupportTicket[] }>('/api/support-tickets');
+      setTickets(res.tickets || []);
+      onToast('Support ticket submitted! Our desk will respond shortly.');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to submit ticket.');
+    }
+  };
+
+  const handleSaveCookies = async (next: { essential: boolean; analytics: boolean; marketing: boolean }) => {
+    setCookiePrefs(next);
+    try {
+      await apiRequest('/api/cookie-preferences', {
+        method: 'POST',
+        body: JSON.stringify(next),
+      });
+      onToast('Privacy & cookie preferences saved.');
+    } catch {
+      onToast('Preferences updated locally.');
+    }
+  };
+
   return (
-    <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-      {/* Profile Photo Uploader + Profile & Verification */}
-      <div className="lg:col-span-6 space-y-5">
-        <ProfilePhotoUploader
-          currentAvatarUrl={currentUser.avatarUrl}
-          fullName={currentUser.fullName}
-          onUserUpdated={onUserUpdated}
-        />
-        <form
-          onSubmit={handleSaveProfile}
-          className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-3.5"
-        >
-          <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-[#ff6b00]" />
-            <span>Profile &amp; Saved Kogi Delivery Address</span>
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              type="text"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="Full Name"
-              className="rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-sm text-white"
+    <section className="space-y-5">
+      {/* Account Sub-Navigation */}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/15 bg-[#0a1d4e] p-3">
+        {[
+          { id: 'profile', label: 'Profile & Addresses', icon: ShieldCheck },
+          { id: 'orders', label: `Orders & Receipts (${orders.length})`, icon: Package },
+          { id: 'reviews', label: 'Pending Reviews', icon: Star },
+          {
+            id: 'notifications',
+            label: `Notifications${unreadNotifications > 0 ? ` (${unreadNotifications})` : ''}`,
+            icon: Bell,
+          },
+          { id: 'support', label: 'Support & Disputes', icon: HelpCircle },
+          { id: 'security', label: 'Security & Cookies', icon: Lock },
+        ].map((t) => {
+          const Icon = t.icon;
+          const active = acctTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setAcctTab(t.id as typeof acctTab)}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                active
+                  ? 'bg-[#ff6b00] text-white'
+                  : 'border border-white/15 bg-[#061233] text-slate-200 hover:border-[#ff6b00]'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* PROFILE & SAVED ADDRESSES */}
+      {acctTab === 'profile' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-6 space-y-5">
+            <ProfilePhotoUploader
+              currentAvatarUrl={currentUser.avatarUrl}
+              fullName={currentUser.fullName}
+              onUserUpdated={onUserUpdated}
             />
-            <input
-              type="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="Phone Number"
-              className="rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-sm text-white"
-            />
-          </div>
-          <input
-            type="text"
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
-            placeholder="Default Kogi Delivery Address (e.g. Ganaja Junction, Lokoja)"
-            className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-sm text-white"
-          />
-          <button
-            type="submit"
-            className="rounded-xl bg-[#ff6b00] px-5 py-2 text-xs font-bold text-white"
-          >
-            Save Profile
-          </button>
-        </form>
-
-        {/* Email Verification & Change Email */}
-        <div className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-3.5">
-          <div className="flex items-center justify-between">
-            <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
-              <Mail className="h-4 w-4 text-[#ff6b00]" />
-              <span>Email Verification &amp; Recovery</span>
-            </h3>
-            {currentUser.emailVerified ? (
-              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/20 px-2.5 py-1 text-xs font-semibold text-emerald-300">
-                <CheckCircle2 className="h-3.5 w-3.5" /> Verified
-              </span>
-            ) : (
-              <span className="rounded bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-300">
-                Unverified
-              </span>
-            )}
-          </div>
-
-          <div className="text-xs text-slate-300">
-            Current Email: <strong className="text-white">{currentUser.email}</strong>
-          </div>
-
-          {!currentUser.emailVerified && (
-            <div className="space-y-2.5 rounded-xl border border-white/10 bg-[#061233] p-3.5">
-              {!configStatus.emailConfigured && !configStatus.resendConfigured && (
-                <p className="text-[11px] text-amber-300">
-                  Set SMTP_HOST/SMTP_USER/SMTP_PASS or RESEND_API_KEY in Settings &gt; Secrets to
-                  dispatch 6-digit verification emails.
-                </p>
-              )}
-              <form onSubmit={handleVerifyCode} className="flex flex-wrap gap-2">
+            <form
+              onSubmit={handleSaveProfile}
+              className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-3.5"
+            >
+              <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                <ShieldCheck className="h-5 w-5 text-[#ff6b00]" />
+                <span>Personal Details &amp; Address Book</span>
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input
                   type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Full Name"
+                  className="rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-sm text-white"
+                />
+                <input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="Phone Number"
+                  className="rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-sm text-white"
+                />
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <div className="text-xs font-semibold text-slate-300">
+                  Saved Delivery Addresses ({addresses.length})
+                </div>
+                {addresses.map((addr, i) => (
+                  <div
+                    key={`${addr}-${i}`}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#061233] px-3 py-2 text-xs text-slate-200"
+                  >
+                    <span className="truncate">
+                      {i === 0 ? '★ Default: ' : ''}
+                      {addr}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {i > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const reordered = [addr, ...addresses.filter((_, idx) => idx !== i)];
+                            persistAddresses(reordered, 'Default delivery address updated!');
+                          }}
+                          className="text-[11px] font-semibold text-[#ff9d52]"
+                        >
+                          Set Default
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = addresses.filter((_, idx) => idx !== i);
+                          persistAddresses(next, 'Address removed');
+                        }}
+                        className="text-rose-300"
+                        aria-label="Delete address"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newAddress}
+                    onChange={(e) => setNewAddress(e.target.value)}
+                    placeholder="Add Kogi / Nigeria delivery address (e.g. Ganaja Junction, Lokoja)"
+                    className="flex-1 rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!newAddress.trim()) return;
+                      const next = [...addresses, newAddress.trim()];
+                      setNewAddress('');
+                      persistAddresses(next, 'New delivery address added!');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[#ff6b00]/40 bg-[#ff6b00]/20 px-3 py-2 text-xs font-bold text-[#ff9d52]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Add</span>
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="rounded-xl bg-[#ff6b00] px-5 py-2 text-xs font-bold text-white"
+              >
+                Save Profile Details
+              </button>
+            </form>
+          </div>
+
+          {/* Email Verification & Change Email */}
+          <div className="lg:col-span-6 space-y-5">
+            <div className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-3.5">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
+                  <Mail className="h-4 w-4 text-[#ff6b00]" />
+                  <span>Email Verification &amp; Recovery</span>
+                </h3>
+                {currentUser.emailVerified ? (
+                  <span className="inline-flex items-center gap-1 rounded bg-emerald-500/20 px-2.5 py-1 text-xs font-semibold text-emerald-300">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Verified
+                  </span>
+                ) : (
+                  <span className="rounded bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-300">
+                    Unverified
+                  </span>
+                )}
+              </div>
+
+              <div className="text-xs text-slate-300">
+                Current Email: <strong className="text-white">{currentUser.email}</strong>
+              </div>
+
+              {!currentUser.emailVerified && (
+                <div className="space-y-2.5 rounded-xl border border-white/10 bg-[#061233] p-3.5">
+                  {!configStatus.emailConfigured && !configStatus.resendConfigured && (
+                    <p className="text-[11px] text-amber-300">
+                      Set SMTP_HOST/SMTP_USER/SMTP_PASS or RESEND_API_KEY in Settings &gt; Secrets
+                      to dispatch 6-digit verification emails.
+                    </p>
+                  )}
+                  <form onSubmit={handleVerifyCode} className="flex flex-wrap gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={verifyCode}
+                      onChange={(e) => setVerifyCode(e.target.value)}
+                      placeholder="6-digit verification code"
+                      className="flex-1 rounded-lg border border-white/15 bg-[#0a1d4e] px-3 py-1.5 text-xs text-white"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-[#ff6b00] px-3 py-1.5 text-xs font-bold text-white"
+                    >
+                      Verify Code
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResendVerify}
+                      className="rounded-lg border border-white/15 bg-[#0a1d4e] px-3 py-1.5 text-xs font-semibold text-white"
+                    >
+                      Resend Email
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              <form onSubmit={handleChangeEmail} className="flex gap-2">
+                <input
+                  type="email"
                   required
-                  value={verifyCode}
-                  onChange={(e) => setVerifyCode(e.target.value)}
-                  placeholder="6-digit verification code"
-                  className="flex-1 rounded-lg border border-white/15 bg-[#0a1d4e] px-3 py-1.5 text-xs text-white"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  placeholder="Update email address..."
+                  className="flex-1 rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
                 />
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#ff6b00] px-3 py-1.5 text-xs font-bold text-white"
+                  className="rounded-xl border border-[#ff6b00]/50 bg-[#ff6b00]/20 px-3.5 py-2 text-xs font-bold text-white"
                 >
-                  Verify Code
-                </button>
-                <button
-                  type="button"
-                  onClick={handleResendVerify}
-                  className="rounded-lg border border-white/15 bg-[#0a1d4e] px-3 py-1.5 text-xs font-semibold text-white"
-                >
-                  Resend Email
+                  Change Email
                 </button>
               </form>
-            </div>
-          )}
 
-          <form onSubmit={handleChangeEmail} className="flex gap-2">
-            <input
-              type="email"
-              required
-              value={newEmail}
-              onChange={(e) => setNewEmail(e.target.value)}
-              placeholder="Update email address..."
-              className="flex-1 rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
-            />
-            <button
-              type="submit"
-              className="rounded-xl border border-[#ff6b00]/50 bg-[#ff6b00]/20 px-3.5 py-2 text-xs font-bold text-white"
-            >
-              Change Email
-            </button>
-          </form>
-
-          {/* Marketing Email Opt-Out Preference */}
-          <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#061233] px-3.5 py-2.5 text-xs cursor-pointer">
-            <div>
-              <div className="font-semibold text-white">Promotional &amp; Campaign Emails</div>
-              <div className="text-[11px] text-slate-400">
-                Transactional order &amp; security OTP emails remain active
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={!currentUser.emailOptOut}
-              onChange={async (e) => {
-                try {
-                  const res = await apiRequest<{ emailOptOut: boolean }>(
-                    '/api/account/email-preferences',
-                    {
-                      method: 'PATCH',
-                      body: JSON.stringify({ emailOptOut: !e.target.checked }),
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#061233] px-3.5 py-2.5 text-xs cursor-pointer">
+                <div>
+                  <div className="font-semibold text-white">Promotional &amp; Campaign Emails</div>
+                  <div className="text-[11px] text-slate-400">
+                    Transactional order &amp; security OTP emails remain active
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={!currentUser.emailOptOut}
+                  onChange={async (e) => {
+                    try {
+                      const res = await apiRequest<{ emailOptOut: boolean }>(
+                        '/api/account/email-preferences',
+                        {
+                          method: 'PATCH',
+                          body: JSON.stringify({ emailOptOut: !e.target.checked }),
+                        }
+                      );
+                      onUserUpdated({ ...currentUser, emailOptOut: res.emailOptOut });
+                      onToast(
+                        res.emailOptOut
+                          ? 'Promotional emails paused.'
+                          : 'Subscribed to Mega Store flash sale newsletters.'
+                      );
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : 'Unable to save preference.');
                     }
-                  );
-                  onUserUpdated({ ...currentUser, emailOptOut: res.emailOptOut });
-                  onToast(
-                    res.emailOptOut
-                      ? 'Promotional emails paused.'
-                      : 'Subscribed to Mega Store flash sale newsletters.'
-                  );
-                } catch (err) {
-                  onToast(err instanceof Error ? err.message : 'Unable to save preference.');
-                }
-              }}
-              className="h-4 w-4 accent-[#F58220]"
-            />
-          </label>
-        </div>
-      </div>
+                  }}
+                  className="h-4 w-4 accent-[#F58220]"
+                />
+              </label>
+            </div>
 
-      {/* Password, Price Alerts & Disputes */}
-      <div className="lg:col-span-6 space-y-5">
-        <form
-          onSubmit={handleChangePassword}
-          className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-3"
-        >
-          <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
-            <Lock className="h-4 w-4 text-[#ff6b00]" />
-            <span>Change Password</span>
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              type="password"
-              required
-              value={currPass}
-              onChange={(e) => setCurrPass(e.target.value)}
-              placeholder="Current password"
-              className="rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
-            />
-            <input
-              type="password"
-              required
-              value={newPass}
-              onChange={(e) => setNewPass(e.target.value)}
-              placeholder="New strong password (8+)"
-              className="rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
-            />
+            {/* Price Drop Alerts */}
+            <div className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-3">
+              <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
+                <BellRing className="h-4 w-4 text-[#ff6b00]" />
+                <span>My Price Drop &amp; Restock Alerts ({priceAlerts.length})</span>
+              </h3>
+              {priceAlerts.length === 0 ? (
+                <p className="text-xs text-slate-300">
+                  Open any product details and select Price Tracker to get email alerts on price drops.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-40 overflow-y-auto">
+                  {priceAlerts.map((al) => (
+                    <div
+                      key={al.id}
+                      className="flex items-center justify-between rounded-xl border border-white/10 bg-[#061233] p-2.5 text-xs"
+                    >
+                      <div>
+                        <div className="font-semibold text-white">{al.productName}</div>
+                        <div className="text-[11px] text-slate-300 tabular-nums">
+                          Target: {formatNaira(al.targetPrice)} · Now: {formatNaira(al.currentPrice)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await apiRequest(`/api/price-alerts/${al.id}`, { method: 'DELETE' });
+                          await onRefresh();
+                        }}
+                        className="rounded p-1.5 text-rose-300"
+                        aria-label="Remove alert"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-          <button
-            type="submit"
-            className="rounded-xl bg-[#ff6b00] px-4 py-2 text-xs font-bold text-white"
-          >
-            Update Password
-          </button>
-        </form>
+        </div>
+      )}
 
-        {/* Price Drop Alerts */}
-        <div className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-3">
-          <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
-            <BellRing className="h-4 w-4 text-[#ff6b00]" />
-            <span>My Price Drop &amp; Restock Alerts ({priceAlerts.length})</span>
+      {/* ORDERS HISTORY & RECEIPTS */}
+      {acctTab === 'orders' && (
+        <div className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-4">
+          <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
+            <Package className="h-5 w-5 text-[#ff6b00]" />
+            <span>Your Orders, Tracking &amp; Downloadable Invoices ({orders.length})</span>
           </h3>
-          {priceAlerts.length === 0 ? (
-            <p className="text-xs text-slate-300">
-              Open any product details and select Price Tracker to get email alerts on price drops.
+          {orders.length === 0 ? (
+            <p className="text-xs text-slate-300 py-6 text-center">
+              You have not placed any orders yet.
             </p>
           ) : (
-            <div className="space-y-2 max-h-36 overflow-y-auto">
-              {priceAlerts.map((al) => (
+            <div className="space-y-3">
+              {orders.map((order) => (
                 <div
-                  key={al.id}
-                  className="flex items-center justify-between rounded-xl border border-white/10 bg-[#061233] p-2.5 text-xs"
+                  key={order.id}
+                  className="rounded-xl border border-white/10 bg-[#061233] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
                 >
-                  <div>
-                    <div className="font-semibold text-white">{al.productName}</div>
-                    <div className="text-[11px] text-slate-300 tabular-nums">
-                      Target: ${al.targetPrice.toFixed(2)} · Now: ${al.currentPrice.toFixed(2)}
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono-num text-sm font-bold text-white">#{order.id}</span>
+                      <span className="rounded bg-[#0a1d4e] px-2 py-0.5 text-[11px] font-semibold text-[#ff9d52]">
+                        {order.status}
+                      </span>
+                      <span
+                        className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                          order.paymentVerified
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-amber-500/20 text-amber-300'
+                        }`}
+                      >
+                        {order.paymentVerified
+                          ? 'Payment Verified'
+                          : order.paymentStatus || 'Pending Payment Verification'}
+                      </span>
+                    </div>
+                    <div className="text-slate-300">
+                      {order.items.map((i) => `${i.name} ×${i.quantity}`).join(', ')}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {order.kogiZone} · {new Date(order.createdAt).toLocaleString()}
+                      {order.deliveryOtp ? ` · Delivery OTP: ${order.deliveryOtp}` : ''}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await apiRequest(`/api/price-alerts/${al.id}`, { method: 'DELETE' });
-                      await onRefresh();
-                    }}
-                    className="rounded p-1.5 text-rose-300"
-                    aria-label="Remove alert"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <span className="font-mono-num text-base font-bold text-white mr-1">
+                      {formatNaira(order.total)}
+                    </span>
+                    {order.trackingCode && onTrackOrder && (
+                      <button
+                        type="button"
+                        onClick={() => onTrackOrder(order.trackingCode!)}
+                        className="rounded-lg bg-[#ff6b00] px-3 py-1.5 text-[11px] font-bold text-white"
+                      >
+                        Track {order.trackingCode}
+                      </button>
+                    )}
+                    <OrderInvoiceButton order={order} onToast={onToast} />
+                  </div>
                 </div>
               ))}
             </div>
           )}
         </div>
+      )}
 
-        {/* Dispute Submission */}
-        <form
-          onSubmit={handleSubmitDispute}
-          className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-3"
-        >
-          <h3 className="font-display text-base font-bold text-white">
-            Buyer Protection &amp; Order Dispute
+      {/* PENDING REVIEWS */}
+      {acctTab === 'reviews' && (
+        <div className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-4">
+          <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
+            <Star className="h-5 w-5 text-[#ff6b00]" />
+            <span>Pending Product Reviews ({pendingReviews.length})</span>
           </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {pendingReviews.length === 0 ? (
+            <p className="text-xs text-slate-300 py-6 text-center">
+              All delivered orders have been reviewed. Delivered items waiting for your rating will appear here.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {pendingReviews.map((item) => (
+                <div
+                  key={`${item.orderId}-${item.productId}`}
+                  className="rounded-xl border border-white/10 bg-[#061233] p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      {item.imageUrl && (
+                        <img
+                          src={item.imageUrl}
+                          alt={item.productName}
+                          className="h-12 w-12 rounded-lg object-cover border border-white/10"
+                        />
+                      )}
+                      <div>
+                        <div className="text-sm font-bold text-white">{item.productName}</div>
+                        <div className="text-[11px] text-slate-400">
+                          Order #{item.orderId} · Delivered
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <button
+                          key={star}
+                          type="button"
+                          onClick={() =>
+                            setReviewRating((r) => ({ ...r, [item.productId]: star }))
+                          }
+                          className={
+                            (reviewRating[item.productId] || 5) >= star
+                              ? 'text-amber-400'
+                              : 'text-slate-600'
+                          }
+                        >
+                          <Star className="h-4 w-4 fill-current" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="text"
+                      value={reviewComment[item.productId] || ''}
+                      onChange={(e) =>
+                        setReviewComment((c) => ({ ...c, [item.productId]: e.target.value }))
+                      }
+                      placeholder="Write your honest review of quality & delivery..."
+                      className="flex-1 rounded-xl border border-white/15 bg-[#0a1d4e] px-3 py-2 text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleSubmitPendingReview(item)}
+                      className="rounded-xl bg-[#ff6b00] px-4 py-2 text-xs font-bold text-white"
+                    >
+                      Submit Review
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* IN-APP NOTIFICATION CENTRE */}
+      {acctTab === 'notifications' && (
+        <div className="rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
+              <Bell className="h-5 w-5 text-[#ff6b00]" />
+              <span>Notification Centre ({notifications.length})</span>
+            </h3>
+            {unreadNotifications > 0 && (
+              <button
+                type="button"
+                onClick={() => handleMarkNotificationsRead()}
+                className="rounded-xl bg-[#ff6b00] px-3.5 py-1.5 text-xs font-bold text-white"
+              >
+                Mark All Read
+              </button>
+            )}
+          </div>
+          {notifications.length === 0 ? (
+            <p className="text-xs text-slate-300 py-6 text-center">
+              No notifications yet. Order updates, payment confirmations, and promotions appear here.
+            </p>
+          ) : (
+            <div className="space-y-2.5 max-h-96 overflow-y-auto">
+              {notifications.map((n) => (
+                <div
+                  key={n.id}
+                  onClick={() => !n.isRead && handleMarkNotificationsRead(n.id)}
+                  className={`rounded-xl border p-3.5 text-xs space-y-1 cursor-pointer ${
+                    n.isRead
+                      ? 'border-white/10 bg-[#061233] text-slate-300'
+                      : 'border-[#ff6b00] bg-[#ff6b00]/10 text-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-sm">{n.title}</span>
+                    <span className="text-[10px] text-slate-400">
+                      {new Date(n.createdAt).toLocaleString()}
+                    </span>
+                  </div>
+                  <p>{n.message}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* CUSTOMER SUPPORT & DISPUTES */}
+      {acctTab === 'support' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <form
+            onSubmit={handleSubmitTicket}
+            className="lg:col-span-6 rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-3"
+          >
+            <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
+              <HelpCircle className="h-5 w-5 text-[#ff6b00]" />
+              <span>Customer Service Centre · Open Ticket</span>
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <select
+                value={tktCategory}
+                onChange={(e) => setTktCategory(e.target.value)}
+                className="rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+              >
+                <option value="Order Support">Order Support</option>
+                <option value="Bank Payment Verification">Bank Payment Verification</option>
+                <option value="Delivery & Tracking">Delivery &amp; Tracking</option>
+                <option value="Refund Request">Refund Request</option>
+                <option value="Account Help">Account Help</option>
+              </select>
+              <input
+                type="text"
+                value={tktOrderId}
+                onChange={(e) => setTktOrderId(e.target.value)}
+                placeholder="Order ID (Optional)"
+                className="rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+              />
+            </div>
+            <input
+              type="text"
+              required
+              value={tktSubject}
+              onChange={(e) => setTktSubject(e.target.value)}
+              placeholder="Ticket Subject..."
+              className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+            />
+            <textarea
+              rows={3}
+              required
+              value={tktMessage}
+              onChange={(e) => setTktMessage(e.target.value)}
+              placeholder="Explain how our team can assist you..."
+              className="w-full rounded-xl border border-white/15 bg-[#061233] p-3 text-xs text-white"
+            />
+            <button
+              type="submit"
+              className="rounded-xl bg-[#ff6b00] px-5 py-2 text-xs font-bold text-white"
+            >
+              Send Support Ticket
+            </button>
+
+            <div className="pt-3 border-t border-white/10 space-y-2">
+              <div className="text-xs font-bold text-[#ff9d52]">Your Ticket History ({tickets.length})</div>
+              {tickets.map((t) => (
+                <div key={t.id} className="rounded-xl border border-white/10 bg-[#061233] p-3 text-xs space-y-1">
+                  <div className="flex justify-between">
+                    <span className="font-bold text-white">{t.subject}</span>
+                    <span className="uppercase text-[10px] text-[#ff9d52] font-bold">{t.status}</span>
+                  </div>
+                  <p className="text-slate-300">{t.message}</p>
+                  {t.adminReply && (
+                    <div className="rounded bg-[#0a1d4e] p-2 text-emerald-300">
+                      <strong>Admin Reply:</strong> {t.adminReply}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </form>
+
+          <form
+            onSubmit={handleSubmitDispute}
+            className="lg:col-span-6 rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-3 h-fit"
+          >
+            <h3 className="font-display text-base font-bold text-white">
+              Buyer Protection &amp; Order Dispute
+            </h3>
+            <p className="text-xs text-slate-300">
+              File an official dispute if an item arrived damaged, missing, or needs refund review.
+            </p>
             <input
               type="text"
               required
               value={disputeOrderId}
               onChange={(e) => setDisputeOrderId(e.target.value)}
               placeholder="Order ID (e.g. MS-1050)"
-              className="rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+              className="w-full rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
             />
-            <input
-              type="text"
+            <textarea
+              rows={3}
               required
               value={disputeReason}
               onChange={(e) => setDisputeReason(e.target.value)}
               placeholder="Describe issue for resolution..."
-              className="sm:col-span-2 rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+              className="w-full rounded-xl border border-white/15 bg-[#061233] p-3 text-xs text-white"
             />
-          </div>
-          <button
-            type="submit"
-            className="rounded-xl border border-white/15 bg-[#061233] px-4 py-2 text-xs font-bold text-white"
+            <button
+              type="submit"
+              className="rounded-xl border border-white/15 bg-[#061233] px-4 py-2 text-xs font-bold text-white hover:border-[#ff6b00]"
+            >
+              Submit Dispute
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* SECURITY & COOKIE PREFERENCES */}
+      {acctTab === 'security' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <form
+            onSubmit={handleChangePassword}
+            className="lg:col-span-6 rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-3"
           >
-            Submit Dispute
-          </button>
-        </form>
-      </div>
+            <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
+              <Lock className="h-4 w-4 text-[#ff6b00]" />
+              <span>Account Password &amp; Security</span>
+            </h3>
+            <p className="text-xs text-slate-300">
+              Your authenticated session stays securely signed in for 15 days unless you sign out.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="password"
+                required
+                value={currPass}
+                onChange={(e) => setCurrPass(e.target.value)}
+                placeholder="Current password"
+                className="rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="password"
+                required
+                value={newPass}
+                onChange={(e) => setNewPass(e.target.value)}
+                placeholder="New strong password (8+)"
+                className="rounded-xl border border-white/15 bg-[#061233] px-3 py-2 text-xs text-white"
+              />
+            </div>
+            <button
+              type="submit"
+              className="rounded-xl bg-[#ff6b00] px-4 py-2 text-xs font-bold text-white"
+            >
+              Update Password
+            </button>
+          </form>
+
+          <div className="lg:col-span-6 rounded-2xl border border-white/15 bg-[#0a1d4e] p-5 space-y-3">
+            <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
+              <Cookie className="h-4 w-4 text-[#ff6b00]" />
+              <span>Cookie &amp; Privacy Preferences</span>
+            </h3>
+            <div className="space-y-2.5 text-xs">
+              <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#061233] p-3">
+                <div>
+                  <div className="font-bold text-white">Essential Session &amp; Cart Cookies</div>
+                  <div className="text-[11px] text-slate-400">Always active for 15-day login &amp; checkout</div>
+                </div>
+                <span className="text-emerald-400 font-bold">Required</span>
+              </div>
+              <label className="flex items-center justify-between rounded-xl border border-white/10 bg-[#061233] p-3 cursor-pointer">
+                <div>
+                  <div className="font-bold text-white">Analytics &amp; Storefront Performance</div>
+                  <div className="text-[11px] text-slate-400">Helps improve search &amp; regional dispatch</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={cookiePrefs.analytics}
+                  onChange={(e) =>
+                    handleSaveCookies({ ...cookiePrefs, analytics: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-[#ff6b00]"
+                />
+              </label>
+              <label className="flex items-center justify-between rounded-xl border border-white/10 bg-[#061233] p-3 cursor-pointer">
+                <div>
+                  <div className="font-bold text-white">Promotional &amp; Personalized Offers</div>
+                  <div className="text-[11px] text-slate-400">Show relevant flash deals &amp; bundles</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={cookiePrefs.marketing}
+                  onChange={(e) =>
+                    handleSaveCookies({ ...cookiePrefs, marketing: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-[#ff6b00]"
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };
@@ -1658,7 +2063,7 @@ export const DeliveryPortalView: React.FC<{
                 </span>
               </div>
               <div className="font-mono-num text-[#16A36A] font-bold">
-                {o.paymentMethod} · Collect/Total: ${o.total.toFixed(2)}
+                {o.paymentMethod} · Collect/Total: {formatNaira(o.total)}
               </div>
             </div>
 
@@ -1857,7 +2262,7 @@ export const SellerStorefrontView: React.FC<{
               <div className="text-xs font-semibold text-white truncate">{product.name}</div>
               <div className="flex items-center justify-between">
                 <span className="font-mono-num text-sm font-bold text-[#ff9d52]">
-                  ${product.price.toFixed(2)}
+                  {formatNaira(product.price)}
                 </span>
                 <button
                   type="button"
@@ -1933,7 +2338,7 @@ export const ProductCompareModal: React.FC<{
                   <div className="space-y-1 text-[11px] text-slate-300 border-t border-white/10 pt-2">
                     <div className="flex justify-between">
                       <span>Price:</span>
-                      <strong className="text-[#ff9d52]">${p.price.toFixed(2)}</strong>
+                      <strong className="text-[#ff9d52]">{formatNaira(p.price)}</strong>
                     </div>
                     <div className="flex justify-between">
                       <span>Brand:</span>

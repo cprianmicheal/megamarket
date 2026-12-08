@@ -284,7 +284,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     : 'Reset Your Password'}
             </h2>
             <p className="text-xs text-[#64748B]">
-              Sessions stay active for 30 days on your device.
+              Sessions stay active for 15 days on your device.
             </p>
           </div>
           <button
