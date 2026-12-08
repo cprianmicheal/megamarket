@@ -43,6 +43,7 @@ import { runMegaAiAssistant, runMegaVisualSearch } from './server/ai.ts';
 import {
   computeCheckoutQuote,
   createUserNotification,
+  generateUniqueTrackingCode,
   getNotificationsForReq,
   getPublicMarketplaceBundle,
   registerMarketplaceAndRevenueRoutes,
@@ -865,6 +866,17 @@ async function startServer() {
       bankTransferBank: getPlatformSetting('bank_transfer_bank', 'Moniepoint Microfinance Bank / Zenith Bank'),
       bankTransferAccountName: getPlatformSetting('bank_transfer_account_name', 'Mega Store Official Marketplace'),
       bankTransferAccountNumber: getPlatformSetting('bank_transfer_account_number', '8025550199'),
+      guestCheckoutEnabled: getPlatformSetting('guest_checkout_enabled', '1') !== '0',
+      pwaInstallPromptEnabled: getPlatformSetting('pwa_install_prompt_enabled', '1') !== '0',
+      pwaPromptTitle: getPlatformSetting('pwa_prompt_title', 'Enjoy a Better Shopping Experience!'),
+      pwaPromptMessage: getPlatformSetting(
+        'pwa_prompt_message',
+        'Install the Mega Store app for instant deal alerts, live Kogi order tracking, and one-tap Naira checkout.'
+      ),
+      pwaPromoBanner: getPlatformSetting(
+        'pwa_promo_banner',
+        'Install Mega Store App for Faster Shopping & Instant Deal Alerts'
+      ),
     };
 
     res.json({
@@ -1073,82 +1085,183 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/quick-email', rateLimit(15, 15 * 60 * 1000), async (req: AuthedRequest, res: Response) => {
+  const handleEmailSignInStart = async (req: AuthedRequest, res: Response) => {
     const email = sanitizeText(req.body.email, 120).toLowerCase();
     const roleRaw = sanitizeText(req.body.role, 20);
     const role = ['buyer', 'seller', 'affiliate', 'both'].includes(roleRaw) ? roleRaw : 'buyer';
-    if (!email || !email.includes('@')) {
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       res.status(400).json({ error: 'Please enter a valid email address.' });
       return;
     }
 
     let userRow = db.prepare('SELECT * FROM users WHERE LOWER(email) = ?').get(email) as DbUserRow | undefined;
-    if (userRow) {
-      if (userRow.id === 'owner') {
-        res.status(403).json({ error: 'Owner account requires password sign in.' });
-        return;
-      }
-      const token = createSessionForUser(userRow.id, false);
-      setSessionCookie(res, 'ms_sid', token);
-      const visitorPolicyToken = getPolicyTokenFromReq(req) || sanitizeText(req.body.policyToken, 128) || null;
-      linkVisitorPolicyAcceptanceToUser(userRow.id, visitorPolicyToken);
-      const policyStatus = getPolicyAcceptanceStatus(getActivePolicyRow(), userRow.id, visitorPolicyToken);
-      res.json({ user: serializeUser(userRow), token, policyAccepted: policyStatus.accepted });
+    if (userRow && userRow.id === 'owner') {
+      res.status(403).json({ error: 'Owner account requires password sign in.' });
       return;
     }
 
-    const rawName = email.split('@')[0].replace(/[^a-zA-Z0-9]/g, ' ').trim();
-    const prettyName = rawName ? rawName.charAt(0).toUpperCase() + rawName.slice(1) : 'Mega Store Member';
-    const userId = `user-${Date.now()}-${Math.floor(Math.random() * 999)}`;
-    const affiliateCode = generateUniqueAffiliateCode(prettyName);
-    const createdAt = new Date().toISOString();
-    const isSellerRole = role === 'seller' || role === 'both';
+    const prev = db
+      .prepare(
+        "SELECT last_sent_at FROM email_tokens WHERE LOWER(target_email) = ? AND type = 'email_signin_otp' AND used = 0 ORDER BY created_at DESC LIMIT 1"
+      )
+      .get(email) as { last_sent_at?: number } | undefined;
+    if (prev && prev.last_sent_at && Date.now() - prev.last_sent_at < 30_000) {
+      const waitSec = Math.ceil((30_000 - (Date.now() - prev.last_sent_at)) / 1000);
+      res.status(429).json({ error: `Please wait ${waitSec}s before requesting a new sign-in code.` });
+      return;
+    }
 
+    let isNewAccount = false;
+    if (!userRow) {
+      isNewAccount = true;
+      const rawName = email.split('@')[0].replace(/[^a-zA-Z0-9]/g, ' ').trim();
+      const prettyName = rawName ? rawName.charAt(0).toUpperCase() + rawName.slice(1) : 'Mega Store Member';
+      const userId = `user-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+      const affiliateCode = generateUniqueAffiliateCode(prettyName);
+      const createdAt = new Date().toISOString();
+      const isSellerRole = role === 'seller' || role === 'both';
+
+      db.prepare(
+        `INSERT INTO users (
+          id, full_name, email, phone, password_hash, role, email_verified,
+          business_name, seller_status, seller_verified, affiliate_code, rewards_points, created_at
+        ) VALUES (?, ?, ?, '', ?, ?, 0, ?, ?, 0, ?, 250, ?)`
+      ).run(
+        userId,
+        prettyName,
+        email,
+        hashPassword(generateOpaqueToken(16)),
+        role,
+        isSellerRole ? `${prettyName} Store` : '',
+        isSellerRole ? 'pending' : 'none',
+        affiliateCode,
+        createdAt
+      );
+      userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as unknown as DbUserRow;
+    }
+
+    // Invalidate older unused sign-in OTPs for this email
     db.prepare(
-      `INSERT INTO users (
-        id, full_name, email, phone, password_hash, role, email_verified,
-        business_name, seller_status, seller_verified, affiliate_code, rewards_points, created_at
-      ) VALUES (?, ?, ?, '', ?, ?, 0, ?, ?, 0, ?, 250, ?)`
-    ).run(
-      userId,
-      prettyName,
-      email,
-      hashPassword(generateOpaqueToken(16)),
-      role,
-      isSellerRole ? `${prettyName} Store` : '',
-      isSellerRole ? 'pending' : 'none',
-      affiliateCode,
-      createdAt
-    );
+      "UPDATE email_tokens SET used = 1 WHERE LOWER(target_email) = ? AND type = 'email_signin_otp' AND used = 0"
+    ).run(email);
 
-    const verifyToken = generateOpaqueToken(24);
-    const verifyCode = generateSixDigitOtp();
+    const otpToken = generateOpaqueToken(24);
+    const otpCode = generateSixDigitOtp();
+    const nowMs = Date.now();
     db.prepare(
-      'INSERT INTO email_tokens (token, user_id, type, target_email, code, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(verifyToken, userId, 'verify_email', email, verifyCode, Date.now() + 24 * 3600 * 1000, createdAt);
+      `INSERT INTO email_tokens (token, user_id, type, target_email, code, expires_at, attempts, last_sent_at, created_at)
+       VALUES (?, ?, 'email_signin_otp', ?, ?, ?, 0, ?, ?)`
+    ).run(otpToken, userRow.id, email, otpCode, nowMs + 15 * 60 * 1000, nowMs, new Date().toISOString());
 
-    const verifyUrl = `${getAppBaseUrl(req)}/?verifyToken=${encodeURIComponent(verifyToken)}`;
     const emailDispatch = await dispatchTransactionalEmail(db, {
       to: email,
-      subject: 'Confirm your Mega Store email address',
-      template: 'verify_email',
+      subject: `${otpCode} is your Mega Store sign-in verification code`,
+      template: 'email_signin_otp',
       html: buildMegaStoreEmailHtml({
-        heading: `Welcome to Mega Store, ${prettyName}!`,
+        heading: `Verify your Mega Store sign-in`,
         bodyLines: [
-          'Your 15-day Mega Store session is ready. Click below to verify your email address and set a personal password anytime in Account Settings.',
+          `Hi ${userRow.full_name}, enter the 6-digit verification code below to sign in securely and stay logged in for 15+ days.`,
+          'This code expires in 15 minutes. If you did not request it, you can ignore this email.',
         ],
-        ctaLabel: 'Verify Email',
-        ctaUrl: verifyUrl,
+        highlightBox: `${otpCode}`,
       }),
     });
 
-    const token = createSessionForUser(userId, false);
+    res.json({
+      verificationRequired: true,
+      email,
+      isNewAccount,
+      emailDispatch,
+      message:
+        emailDispatch.status === 'sent'
+          ? `We sent a 6-digit verification code to ${email}. Enter it below to complete sign-in.`
+          : `Verification code generated for ${email}. Check email logs or configure email delivery in Admin Settings.`,
+    });
+  };
+
+  app.post('/api/auth/email-signin/start', rateLimit(12, 15 * 60 * 1000), handleEmailSignInStart);
+  // Legacy endpoint upgraded: ALWAYS requires 6-digit email OTP verification (no unverified session bypass)
+  app.post('/api/auth/quick-email', rateLimit(12, 15 * 60 * 1000), handleEmailSignInStart);
+
+  app.post('/api/auth/email-signin/verify', rateLimit(20, 15 * 60 * 1000), (req: AuthedRequest, res: Response) => {
+    const email = sanitizeText(req.body.email, 120).toLowerCase();
+    const code = sanitizeText(req.body.code, 16);
+    if (!email || !code) {
+      res.status(400).json({ error: 'Email and 6-digit verification code are required.' });
+      return;
+    }
+
+    const row = db
+      .prepare(
+        `SELECT token, user_id, target_email, code, expires_at, used, attempts
+         FROM email_tokens
+         WHERE LOWER(target_email) = ? AND type = 'email_signin_otp' AND used = 0
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(email) as
+      | {
+          token: string;
+          user_id: string;
+          target_email: string;
+          code: string;
+          expires_at: number;
+          used: number;
+          attempts: number;
+        }
+      | undefined;
+
+    if (!row) {
+      res.status(400).json({ error: 'No active sign-in code found. Request a fresh verification code.' });
+      return;
+    }
+    if (row.attempts >= 5) {
+      res.status(429).json({ error: 'Too many failed attempts. Please request a new verification code.' });
+      return;
+    }
+    if (row.expires_at < Date.now()) {
+      res.status(400).json({ error: 'Verification code expired. Request a new code.' });
+      return;
+    }
+    if (row.code !== code) {
+      db.prepare('UPDATE email_tokens SET attempts = attempts + 1 WHERE token = ?').run(row.token);
+      const remaining = Math.max(0, 4 - row.attempts);
+      res.status(400).json({
+        error: `Incorrect 6-digit code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`,
+      });
+      return;
+    }
+
+    db.prepare('UPDATE email_tokens SET used = 1 WHERE token = ?').run(row.token);
+    db.prepare('UPDATE users SET email_verified = 1 WHERE id = ?').run(row.user_id);
+
+    // Link any previous guest orders/shipments matching this verified email to the customer account
+    db.prepare('UPDATE orders SET user_id = ? WHERE user_id IS NULL AND LOWER(customer_email) = ?').run(
+      row.user_id,
+      email
+    );
+    db.prepare('UPDATE shipments SET customer_user_id = ? WHERE customer_user_id IS NULL AND LOWER(customer_email) = ?').run(
+      row.user_id,
+      email
+    );
+
+    const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(row.user_id) as DbUserRow | undefined;
+    if (!userRow) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+
+    const token = createSessionForUser(userRow.id, false);
     setSessionCookie(res, 'ms_sid', token);
     const visitorPolicyToken = getPolicyTokenFromReq(req) || sanitizeText(req.body.policyToken, 128) || null;
-    linkVisitorPolicyAcceptanceToUser(userId, visitorPolicyToken);
-    const policyStatus = getPolicyAcceptanceStatus(getActivePolicyRow(), userId, visitorPolicyToken);
-    userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as unknown as DbUserRow;
-    res.status(201).json({ user: serializeUser(userRow), token, policyAccepted: policyStatus.accepted, emailDispatch });
+    linkVisitorPolicyAcceptanceToUser(userRow.id, visitorPolicyToken);
+    const policyStatus = getPolicyAcceptanceStatus(getActivePolicyRow(), userRow.id, visitorPolicyToken);
+    res.json({
+      user: serializeUser(userRow),
+      token,
+      policyAccepted: policyStatus.accepted,
+      orders: serializeOrdersForScope(userRow, false),
+      suborders: serializeSubordersForScope(db, userRow as never, false),
+    });
   });
 
   const handleVerifyEmailOtp = (req: AuthedRequest, res: Response) => {
@@ -1643,6 +1756,12 @@ async function startServer() {
   };
 
   app.post('/api/orders', async (req: AuthedRequest, res: Response) => {
+    const guestEnabled = getPlatformSetting('guest_checkout_enabled', '1') !== '0';
+    if (!req.authUser && !guestEnabled) {
+      res.status(401).json({ error: 'Please sign in or verify your email before placing an order.' });
+      return;
+    }
+
     const customerName = sanitizeText(req.body.customerName, 100);
     const customerEmail = sanitizeText(req.body.customerEmail, 120).toLowerCase();
     const customerPhone = sanitizeText(req.body.customerPhone, 40);
@@ -1785,12 +1904,24 @@ async function startServer() {
         );
       }
 
-      // Split into Seller Suborders (each starts in 'New Orders' with NULL tracking_code until seller accepts)
+      // Split into Seller Suborders & AUTOMATICALLY generate unique tracking codes + shipment timelines immediately
       const insSub = db.prepare(
         `INSERT INTO seller_suborders (
           id, order_id, seller_id, seller_name, items_json, subtotal, delivery_fee,
           platform_commission, seller_net, status, tracking_code, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'New Orders', NULL, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      const insShipment = db.prepare(
+        `INSERT INTO shipments (
+          id, order_id, suborder_id, tracking_code, seller_id, customer_user_id, customer_email,
+          kogi_zone, shipping_address, status, courier_id, courier_name, courier_phone,
+          gps_active, estimated_delivery_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'agent-musa', 'Mega Store Express', '+234 805 771 2201', 0, ?, ?, ?)`
+      );
+      const insTrackEv = db.prepare(
+        `INSERT INTO tracking_events (
+          id, shipment_id, tracking_code, step_key, step_label, location_text, note, actor_role, actor_name, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       const insAffComm = db.prepare(
         `INSERT INTO affiliate_commissions (
@@ -1798,6 +1929,9 @@ async function startServer() {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
       );
 
+      const generatedCodes: string[] = [];
+      const etaIso = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+      const initialSubStatus = paymentMethod === 'pay_on_delivery' ? 'Order Confirmed' : 'Order Placed';
       const deliveryPerSeller = Number((deliveryFee / Math.max(1, sellerIds.length)).toFixed(2));
       for (const sid of sellerIds) {
         const sItems = computedItems.filter((i) => i.sellerId === sid);
@@ -1806,6 +1940,9 @@ async function startServer() {
         const sAffTotal = Number(sItems.reduce((s, i) => s + i.affiliateCommission, 0).toFixed(2));
         const net = Number(Math.max(0, sGross - sPlatformShare - sAffTotal).toFixed(2));
         const subId = `sub-${orderId}-${sid}`;
+        const autoTrackingCode = generateUniqueTrackingCode(db);
+        const shipmentId = `shp-${orderId}-${sid}`;
+        generatedCodes.push(autoTrackingCode);
 
         insSub.run(
           subId,
@@ -1824,9 +1961,55 @@ async function startServer() {
           deliveryPerSeller,
           sPlatformShare,
           net,
+          initialSubStatus,
+          autoTrackingCode,
           createdAt,
           createdAt
         );
+
+        insShipment.run(
+          shipmentId,
+          orderId,
+          subId,
+          autoTrackingCode,
+          sid,
+          req.authUser?.id || null,
+          customerEmail,
+          kogiZone,
+          address,
+          initialSubStatus,
+          etaIso,
+          createdAt,
+          createdAt
+        );
+
+        insTrackEv.run(
+          `te-${orderId}-${sid}-1`,
+          shipmentId,
+          autoTrackingCode,
+          'order_placed',
+          'Order Placed',
+          kogiZone,
+          `Order #${orderId} placed for ${sItems[0]?.sellerName || 'Mega Store Vendor'}`,
+          'customer',
+          customerName,
+          createdAt
+        );
+
+        if (paymentMethod === 'pay_on_delivery') {
+          insTrackEv.run(
+            `te-${orderId}-${sid}-2`,
+            shipmentId,
+            autoTrackingCode,
+            'order_confirmed',
+            'Order Confirmed',
+            kogiZone,
+            'Confirmed for Kogi State Delivery-Before-Pay processing',
+            'system',
+            'Mega Store Dispatch',
+            createdAt
+          );
+        }
 
         db.prepare('UPDATE users SET seller_earnings = seller_earnings + ? WHERE id = ?').run(net, sid);
 
@@ -1849,6 +2032,10 @@ async function startServer() {
             }
           }
         }
+      }
+
+      if (generatedCodes.length > 0) {
+        db.prepare('UPDATE orders SET tracking_code = ? WHERE id = ?').run(generatedCodes[0], orderId);
       }
 
       if (affiliateOwner && affiliateCommissionTotal > 0) {
@@ -1935,6 +2122,11 @@ async function startServer() {
 
     const summary = `${computedItems.map((i) => `${i.quantity}x ${i.name}`).join(', ')} (₦${subtotal.toFixed(2)})`;
 
+    const createdOrderRow = db.prepare('SELECT tracking_code FROM orders WHERE id = ?').get(orderId) as
+      | { tracking_code?: string }
+      | undefined;
+    const primaryTrackingCode = createdOrderRow?.tracking_code || '';
+
     if (req.authUser) {
       createUserNotification(db, wsHub, {
         userId: req.authUser.id,
@@ -1942,11 +2134,11 @@ async function startServer() {
         title: `Order #${orderId} Placed`,
         message:
           paymentMethod === 'bank_transfer'
-            ? 'Bank transfer receipt received and awaiting administrator verification.'
-            : `Your order has been routed to ${sellerIds.length} vendor(s). A tracking code will be issued once accepted.`,
+            ? `Bank transfer receipt received. Tracking Code: ${primaryTrackingCode}`
+            : `Order placed with ${sellerIds.length} vendor(s). Live Tracking Code: ${primaryTrackingCode}`,
         type: 'success',
-        linkTab: 'account-settings',
-        relatedId: orderId,
+        linkTab: 'track-order',
+        relatedId: primaryTrackingCode || orderId,
       });
     }
     for (const sid of sellerIds) {
@@ -1954,7 +2146,7 @@ async function startServer() {
         userId: sid,
         roleScope: 'seller',
         title: `New Order #${orderId} (₦${subtotal.toFixed(2)})`,
-        message: `${customerName} ordered via ${kogiZone}. Accept to issue tracking code & dispatch.`,
+        message: `${customerName} ordered via ${kogiZone}. Process and prepare dispatch.`,
         type: 'order',
         linkTab: 'seller-hub',
         relatedId: orderId,
@@ -1983,7 +2175,7 @@ async function startServer() {
 
     const emailDispatch = await dispatchTransactionalEmail(db, {
       to: customerEmail,
-      subject: `Mega Store Order #${orderId} Confirmed`,
+      subject: `Mega Store Order #${orderId} Confirmed · Track ${primaryTrackingCode}`,
       template: 'order_confirmation',
       html: buildMegaStoreEmailHtml({
         heading: `Order #${orderId} Confirmed`,
@@ -1993,9 +2185,11 @@ async function startServer() {
           `Delivery Zone: ${kogiZone} (${address})`,
           `Subtotal: ₦${subtotal.toFixed(2)} · Delivery: ₦${deliveryFee.toFixed(2)} · Service Fee: ₦${customerServiceFee.toFixed(2)} · Total: ₦${total.toFixed(2)}`,
           `Payment Method: ${paymentMethod === 'paystack' ? 'Paystack Card / Bank' : paymentMethod === 'bank_transfer' ? 'Bank Transfer (Pending Admin Verification)' : 'Delivery Before Pay (Kogi State)'}`,
-          'Your unique MEGA-2026 tracking code will be sent automatically once the seller or admin confirms your order.',
+          `Automatic Tracking Code: ${primaryTrackingCode}`,
         ],
-        highlightBox: `Delivery OTP: ${deliveryOtp} · Total: ₦${total.toFixed(2)}`,
+        highlightBox: `Tracking: ${primaryTrackingCode} · Delivery OTP: ${deliveryOtp} · Total: ₦${total.toFixed(2)}`,
+        ctaLabel: 'Track My Order Live',
+        ctaUrl: `${getAppBaseUrl(req)}/?track=${encodeURIComponent(primaryTrackingCode)}`,
       }),
     });
 
@@ -2007,6 +2201,7 @@ async function startServer() {
         heading: `New Order #${orderId}`,
         bodyLines: [
           `Buyer: ${customerName} (${customerPhone})`,
+          `Tracking Code: ${primaryTrackingCode}`,
           `Summary: ${summary}`,
           `Payment Method: ${paymentMethod}`,
           `Address: ${address}`,
@@ -2024,12 +2219,45 @@ async function startServer() {
         amountUsdOrMajor: total,
         reference: ref,
         callbackUrl: `${getAppBaseUrl(req)}/?paystack_ref=${encodeURIComponent(ref)}&order_id=${encodeURIComponent(orderId)}`,
-        metadata: { orderId, kogiZone },
+        metadata: { orderId, kogiZone, trackingCode: primaryTrackingCode },
       });
     }
 
-    const savedOrder = serializeOrdersForScope(req.authUser, true).find((o) => o.id === orderId);
-    res.status(201).json({ order: savedOrder, emailDispatch, paystackInit });
+    const savedOrderRow = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
+    const savedOrder = req.authUser
+      ? serializeOrdersForScope(req.authUser, true).find((o) => o.id === orderId)
+      : savedOrderRow
+        ? {
+            id: orderId,
+            invoiceNumber,
+            customerName,
+            customerEmail,
+            customerPhone,
+            kogiZone,
+            shippingAddress: address,
+            paymentMethod:
+              paymentMethod === 'paystack'
+                ? 'Paystack Card / Bank'
+                : paymentMethod === 'bank_transfer'
+                  ? 'Bank Transfer (Admin Verification)'
+                  : 'Pay on Delivery (Kogi State)',
+            paymentStatus: initialPaymentStatus,
+            paymentVerified: false,
+            items: computedItems,
+            subtotal,
+            deliveryFee,
+            taxAmount,
+            discount,
+            total,
+            platformShareTotal,
+            affiliateCommissionTotal,
+            status: 'Pending Confirmation',
+            deliveryOtp,
+            trackingCode: primaryTrackingCode,
+            createdAt,
+          }
+        : undefined;
+    res.status(201).json({ order: savedOrder, trackingCode: primaryTrackingCode, emailDispatch, paystackInit });
   });
 
   app.post('/api/payments/paystack/initialize', async (req: AuthedRequest, res: Response) => {
@@ -3280,6 +3508,21 @@ async function startServer() {
     if (req.body.bankTransferAccountNumber !== undefined) {
       upsert.run('bank_transfer_account_number', sanitizeText(req.body.bankTransferAccountNumber, 40));
     }
+    if (req.body.guestCheckoutEnabled !== undefined) {
+      upsert.run('guest_checkout_enabled', req.body.guestCheckoutEnabled ? '1' : '0');
+    }
+    if (req.body.pwaInstallPromptEnabled !== undefined) {
+      upsert.run('pwa_install_prompt_enabled', req.body.pwaInstallPromptEnabled ? '1' : '0');
+    }
+    if (req.body.pwaPromptTitle !== undefined) {
+      upsert.run('pwa_prompt_title', sanitizeText(req.body.pwaPromptTitle, 120));
+    }
+    if (req.body.pwaPromptMessage !== undefined) {
+      upsert.run('pwa_prompt_message', sanitizeText(req.body.pwaPromptMessage, 280));
+    }
+    if (req.body.pwaPromoBanner !== undefined) {
+      upsert.run('pwa_promo_banner', sanitizeText(req.body.pwaPromoBanner, 180));
+    }
     logAudit('owner', 'owner@megastore.com', 'settings_update', 'Updated platform commission & settings.');
     res.json({ ok: true });
   });
@@ -3531,7 +3774,7 @@ async function startServer() {
   // ── Mount Vite Middleware in Dev / Dist in Prod ─────────────────────────
   const distDir = path.resolve(process.cwd(), 'dist');
   const hasDist = fs.existsSync(path.join(distDir, 'index.html'));
-  const isProd = process.env.NODE_ENV === 'production' || hasDist;
+  const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
     try {

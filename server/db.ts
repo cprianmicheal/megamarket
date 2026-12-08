@@ -903,6 +903,33 @@ function initSchema(db: DatabaseSync): void {
       user_agent TEXT NOT NULL DEFAULT '',
       FOREIGN KEY (policy_id) REFERENCES policies(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS order_issues (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL,
+      suborder_id TEXT,
+      user_id TEXT NOT NULL,
+      customer_email TEXT NOT NULL,
+      issue_type TEXT NOT NULL,
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open',
+      admin_note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS guest_tracking_otps (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL,
+      tracking_code TEXT NOT NULL DEFAULT '',
+      target_email TEXT NOT NULL,
+      code TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      expires_at INTEGER NOT NULL,
+      used INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
   `);
 }
 
@@ -1827,10 +1854,15 @@ function seedExtendedData(db: DatabaseSync): void {
      VALUES ('default', '', '', 0, '', '', '', ?)`
   ).run(now);
 
-  // 5. Seed Bank Transfer Instructions in platform_settings
+  // 5. Seed Bank Transfer Instructions, Guest Checkout & PWA Banner settings in platform_settings
   db.prepare("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('bank_transfer_bank', 'Moniepoint Microfinance Bank / Zenith Bank')").run();
   db.prepare("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('bank_transfer_account_name', 'Mega Store Official Marketplace')").run();
   db.prepare("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('bank_transfer_account_number', '8025550199')").run();
+  db.prepare("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('guest_checkout_enabled', '1')").run();
+  db.prepare("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('pwa_install_prompt_enabled', '1')").run();
+  db.prepare("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('pwa_prompt_title', 'Enjoy a Better Shopping Experience!')").run();
+  db.prepare("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('pwa_prompt_message', 'Install the Mega Store app for instant deal alerts, live Kogi order tracking, and one-tap Naira checkout.')").run();
+  db.prepare("INSERT OR IGNORE INTO platform_settings (key, value) VALUES ('pwa_promo_banner', 'Install Mega Store App for Faster Shopping & Instant Deal Alerts')").run();
 
   // 6. Seed Categories (18 major departments + existing catalog categories, preserving custom ones)
   const insCat = db.prepare(

@@ -22,15 +22,20 @@ import {
 } from './paystack.ts';
 import {
   generateOpaqueToken,
+  generateSixDigitOtp,
+  hashPassword,
   hashToken,
   inspectProfileImageDataUrl,
   parseCookie,
+  rateLimit,
   sanitizeText,
   validateSafeUploadDataUrl,
 } from './security.ts';
 
 export const SELLER_ORDER_STATUSES = [
+  'Order Placed',
   'Order Received',
+  'Order Confirmed',
   'Payment Pending',
   'Payment Confirmed',
   'New Orders',
@@ -3089,6 +3094,29 @@ export function registerMarketplaceAndRevenueRoutes(params: {
         String(order.bank_transfer_ref || order.payment_reference || `BT-${orderId}`),
         now
       );
+
+      // Record payment_confirmed event on order shipments
+      const orderShips = db.prepare('SELECT id, tracking_code FROM shipments WHERE order_id = ?').all(orderId) as Array<{
+        id: string;
+        tracking_code: string;
+      }>;
+      for (const sh of orderShips) {
+        const hasPayEv = db
+          .prepare("SELECT 1 FROM tracking_events WHERE shipment_id = ? AND step_key = 'payment_confirmed'")
+          .get(sh.id);
+        if (!hasPayEv) {
+          db.prepare(
+            `INSERT INTO tracking_events (id, shipment_id, tracking_code, step_key, step_label, location_text, note, actor_role, actor_name, created_at)
+             VALUES (?, ?, ?, 'payment_confirmed', 'Payment Confirmed', ?, 'Bank transfer verified by Mega Store Administrator', 'admin', ?, ?)`
+          ).run(`te-pay-${Date.now()}-${Math.floor(Math.random() * 999)}`, sh.id, sh.tracking_code, String(order.kogi_zone || 'Lokoja'), adminActor, now);
+        }
+        db.prepare(
+          "UPDATE shipments SET status = CASE WHEN status IN ('Order Placed', 'Payment Pending') THEN 'Payment Confirmed' ELSE status END, updated_at = ? WHERE id = ?"
+        ).run(now, sh.id);
+      }
+      db.prepare(
+        "UPDATE seller_suborders SET status = CASE WHEN status IN ('Order Placed', 'New Orders', 'Payment Pending') THEN 'Payment Confirmed' ELSE status END, updated_at = ? WHERE order_id = ?"
+      ).run(now, orderId);
     } else {
       db.prepare(
         `UPDATE orders SET payment_status = 'verification_failed', payment_verified = 0, bank_verified_at = ?, bank_verified_by = ? WHERE id = ?`
@@ -3616,6 +3644,714 @@ export function registerMarketplaceAndRevenueRoutes(params: {
     db.prepare("UPDATE users SET admin_role = '', admin_permissions_json = '[]' WHERE id = ?").run(id);
     db.prepare('DELETE FROM sessions WHERE user_id = ? AND is_admin = 1').run(id);
     logAudit(actor!.id, actor!.email, 'admin_staff_revoke', `Revoked admin privileges for ${id}`);
+    res.json({ ok: true });
+  });
+
+  // ── 12. Customer Account-Based Order Tracking Center & Self-Service ─────
+  function verifyCustomerOwnsOrder(user: NonNullable<AuthedReq['authUser']>, order: Record<string, unknown>): boolean {
+    if (order.user_id && String(order.user_id) === user.id) return true;
+    if (order.customer_email && String(order.customer_email).toLowerCase() === user.email.toLowerCase()) return true;
+    return false;
+  }
+
+  app.get('/api/customer/orders-tracking', requireUser, (req: AuthedReq, res: Response) => {
+    const user = req.authUser!;
+    const orderRows = db
+      .prepare(
+        `SELECT * FROM orders
+         WHERE user_id = ? OR LOWER(customer_email) = LOWER(?)
+         ORDER BY created_at DESC`
+      )
+      .all(user.id, user.email) as Array<Record<string, unknown>>;
+
+    const entries = orderRows.map((o) => {
+      const oid = String(o.id);
+      const items = (
+        db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(oid) as Array<Record<string, unknown>>
+      ).map((it) => ({
+        productId: String(it.product_id),
+        name: String(it.name),
+        price: Number(it.price),
+        quantity: Number(it.quantity),
+        sellerId: String(it.seller_id),
+        sellerName: String(it.seller_name),
+        platformShare: Number(it.platform_share || 0),
+        affiliateCommission: Number(it.affiliate_commission || 0),
+      }));
+
+      const subs = db.prepare('SELECT * FROM seller_suborders WHERE order_id = ?').all(oid) as Array<
+        Record<string, unknown>
+      >;
+      const shipments = db.prepare('SELECT * FROM shipments WHERE order_id = ?').all(oid) as Array<
+        Record<string, unknown>
+      >;
+      const events = (
+        db
+          .prepare(
+            `SELECT te.* FROM tracking_events te
+             JOIN shipments s ON s.id = te.shipment_id
+             WHERE s.order_id = ?
+             ORDER BY te.created_at ASC`
+          )
+          .all(oid) as Array<Record<string, unknown>>
+      ).map((ev) => ({
+        id: String(ev.id),
+        stepKey: String(ev.step_key),
+        stepLabel: String(ev.step_label),
+        locationText: String(ev.location_text || ''),
+        note: String(ev.note || ''),
+        actorRole: String(ev.actor_role || 'system'),
+        actorName: String(ev.actor_name || 'Mega Store'),
+        createdAt: String(ev.created_at),
+      }));
+
+      const issues = (
+        db.prepare('SELECT * FROM order_issues WHERE order_id = ? ORDER BY created_at DESC').all(oid) as Array<
+          Record<string, unknown>
+        >
+      ).map((iss) => ({
+        id: String(iss.id),
+        orderId: String(iss.order_id),
+        suborderId: iss.suborder_id ? String(iss.suborder_id) : undefined,
+        userId: String(iss.user_id),
+        customerEmail: String(iss.customer_email),
+        issueType: String(iss.issue_type),
+        message: String(iss.message),
+        status: String(iss.status),
+        adminNote: String(iss.admin_note || ''),
+        createdAt: String(iss.created_at),
+        updatedAt: String(iss.updated_at),
+      }));
+
+      const primaryShipment = shipments[0];
+      const latestGpsRow = primaryShipment
+        ? (db
+            .prepare('SELECT * FROM gps_locations WHERE shipment_id = ? ORDER BY recorded_at DESC LIMIT 1')
+            .get(String(primaryShipment.id)) as Record<string, unknown> | undefined)
+        : undefined;
+
+      const subStatuses = subs.map((s) => String(s.status));
+      const blockedCancelStatuses = [
+        'Shipped',
+        'Dispatched',
+        'In Transit',
+        'Arrived at Local Facility',
+        'Out for Delivery',
+        'Delivered',
+        'Completed',
+        'Cancelled',
+        'Rejected Orders',
+        'Refunded',
+      ];
+      const canCancel =
+        String(o.status) !== 'Cancelled' &&
+        String(o.status) !== 'Delivered & Paid' &&
+        subStatuses.every((st) => !blockedCancelStatuses.includes(st));
+      const canConfirmReceipt =
+        subs.some((s) => ['Delivered', 'Out for Delivery', 'In Transit', 'Arrived at Local Facility'].includes(String(s.status))) &&
+        !subs.every((s) => String(s.status) === 'Completed');
+
+      return {
+        order: {
+          id: oid,
+          invoiceNumber: o.invoice_number ? String(o.invoice_number) : `INV-${oid}`,
+          userId: o.user_id ? String(o.user_id) : undefined,
+          customerName: String(o.customer_name),
+          customerEmail: String(o.customer_email),
+          customerPhone: String(o.customer_phone),
+          kogiZone: String(o.kogi_zone),
+          shippingAddress: String(o.shipping_address),
+          paymentMethod:
+            o.payment_method === 'paystack'
+              ? 'Paystack Card / Bank'
+              : o.payment_method === 'bank_transfer'
+                ? 'Bank Transfer (Admin Verification)'
+                : 'Pay on Delivery (Kogi State)',
+          paymentStatus: String(o.payment_status || 'pending'),
+          paymentVerified: Boolean(o.payment_verified),
+          items,
+          subtotal: Number(o.subtotal),
+          deliveryFee: Number(o.delivery_fee),
+          taxAmount: Number(o.tax_amount || 0),
+          discount: Number(o.discount || 0),
+          total: Number(o.total),
+          platformShareTotal: Number(o.platform_share_total || 0),
+          affiliateCommissionTotal: Number(o.affiliate_commission_total || 0),
+          status: String(o.status),
+          deliveryOtp: String(o.delivery_otp || ''),
+          trackingCode: o.tracking_code ? String(o.tracking_code) : primaryShipment ? String(primaryShipment.tracking_code) : undefined,
+          createdAt: String(o.created_at),
+        },
+        suborders: subs.map((s) => ({
+          id: String(s.id),
+          orderId: oid,
+          sellerId: String(s.seller_id),
+          sellerName: String(s.seller_name),
+          status: String(s.status),
+          trackingCode: s.tracking_code ? String(s.tracking_code) : undefined,
+          subtotal: Number(s.subtotal),
+          courierName: String(s.courier_name || 'Mega Store Express'),
+          updatedAt: String(s.updated_at),
+          items: (() => {
+            try {
+              return JSON.parse(String(s.items_json || '[]'));
+            } catch {
+              return [];
+            }
+          })(),
+        })),
+        events,
+        issues,
+        estimatedDelivery: primaryShipment?.estimated_delivery_at ? String(primaryShipment.estimated_delivery_at) : undefined,
+        deliveredAt: primaryShipment?.delivered_at ? String(primaryShipment.delivered_at) : undefined,
+        courierName: primaryShipment?.courier_name ? String(primaryShipment.courier_name) : 'Mega Store Express',
+        gpsActive: primaryShipment ? Boolean(primaryShipment.gps_active) : false,
+        latestGps: latestGpsRow
+          ? {
+              latitude: Number(latestGpsRow.latitude),
+              longitude: Number(latestGpsRow.longitude),
+              recordedAt: String(latestGpsRow.recorded_at),
+            }
+          : null,
+        canCancel,
+        canConfirmReceipt,
+      };
+    });
+
+    const unlinkedGuestCount = (
+      db
+        .prepare('SELECT COUNT(*) as c FROM orders WHERE user_id IS NULL AND LOWER(customer_email) = LOWER(?)')
+        .get(user.email) as { c: number }
+    ).c;
+
+    res.json({ entries, unlinkedGuestCount });
+  });
+
+  app.post('/api/customer/orders/:id/confirm-receipt', requireUser, (req: AuthedReq, res: Response) => {
+    const orderId = sanitizeText(req.params.id, 40);
+    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const user = req.authUser!;
+    if (!verifyCustomerOwnsOrder(user, order)) {
+      res.status(403).json({ error: 'You are only permitted to confirm receipt of your own orders.' });
+      return;
+    }
+    if (String(order.status) === 'Cancelled') {
+      res.status(400).json({ error: 'Cancelled orders cannot be marked as received.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const subs = db.prepare('SELECT * FROM seller_suborders WHERE order_id = ?').all(orderId) as Array<Record<string, unknown>>;
+    const ships = db.prepare('SELECT * FROM shipments WHERE order_id = ?').all(orderId) as Array<Record<string, unknown>>;
+
+    db.prepare("UPDATE seller_suborders SET status = 'Completed', updated_at = ? WHERE order_id = ? AND status NOT IN ('Cancelled', 'Rejected Orders', 'Refunded')").run(
+      now,
+      orderId
+    );
+    db.prepare("UPDATE shipments SET status = 'Completed', gps_active = 0, delivered_at = COALESCE(delivered_at, ?), updated_at = ? WHERE order_id = ?").run(
+      now,
+      now,
+      orderId
+    );
+    db.prepare(
+      "UPDATE orders SET status = 'Delivered & Paid', payment_status = CASE WHEN payment_status IN ('pending', 'pending_verification') AND payment_method = 'pay_on_delivery' THEN 'paid' ELSE payment_status END WHERE id = ?"
+    ).run(orderId);
+    db.prepare(
+      "UPDATE affiliate_commissions SET status = 'available', approved_at = COALESCE(approved_at, ?) WHERE order_id = ? AND status = 'pending'"
+    ).run(now, orderId);
+
+    const ws = getWs();
+    for (const sh of ships) {
+      const code = String(sh.tracking_code || '');
+      db.prepare(
+        `INSERT INTO tracking_events (id, shipment_id, tracking_code, step_key, step_label, location_text, note, actor_role, actor_name, created_at)
+         VALUES (?, ?, ?, 'completed', 'Completed', ?, 'Customer confirmed safe receipt of package', 'customer', ?, ?)`
+      ).run(`te-rcpt-${Date.now()}-${Math.floor(Math.random() * 999)}`, String(sh.id), code, String(order.kogi_zone || 'Kogi State'), user.full_name, now);
+      if (ws && code) {
+        ws.broadcastTracking(code, 'shipment:updated', { trackingCode: code, status: 'Completed', updatedAt: now });
+      }
+    }
+
+    for (const sub of subs) {
+      createUserNotification(db, ws, {
+        userId: String(sub.seller_id),
+        roleScope: 'seller',
+        title: `Customer Confirmed Delivery: #${orderId}`,
+        message: `${user.full_name} confirmed receipt of package ${String(sub.tracking_code || orderId)}.`,
+        type: 'success',
+        linkTab: 'seller-hub',
+        relatedId: orderId,
+      });
+    }
+    createUserNotification(db, ws, {
+      userId: 'owner',
+      roleScope: 'admin',
+      title: `Receipt Confirmed: #${orderId}`,
+      message: `${user.full_name} confirmed receipt of order #${orderId}.`,
+      type: 'success',
+      relatedId: orderId,
+    });
+
+    res.json({ ok: true, status: 'Delivered & Paid' });
+  });
+
+  app.post('/api/customer/orders/:id/report-issue', requireUser, (req: AuthedReq, res: Response) => {
+    const orderId = sanitizeText(req.params.id, 40);
+    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const user = req.authUser!;
+    if (!verifyCustomerOwnsOrder(user, order)) {
+      res.status(403).json({ error: 'You are only authorized to report issues on your own orders.' });
+      return;
+    }
+
+    const issueType = sanitizeText(req.body.issueType, 40);
+    const allowedTypes = [
+      'delayed_delivery',
+      'missing_product',
+      'damaged_product',
+      'delivery_assistance',
+      'delivery_complaint',
+      'other',
+    ];
+    if (!allowedTypes.includes(issueType)) {
+      res.status(400).json({ error: 'Select a valid delivery issue category.' });
+      return;
+    }
+    const message = sanitizeText(req.body.message, 800);
+    if (!message || message.length < 5) {
+      res.status(400).json({ error: 'Please provide details about the delivery issue.' });
+      return;
+    }
+    const suborderId = sanitizeText(req.body.suborderId, 80) || null;
+    const id = `iss-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+    const ticketId = `sup-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+    const now = new Date().toISOString();
+    const label = issueType.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+
+    db.prepare(
+      `INSERT INTO order_issues (id, order_id, suborder_id, user_id, customer_email, issue_type, message, status, admin_note, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'open', '', ?, ?)`
+    ).run(id, orderId, suborderId, user.id, user.email, issueType, message, now, now);
+
+    db.prepare(
+      `INSERT INTO support_tickets (id, user_id, user_name, user_email, subject, category, order_id, message, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'delivery_issue', ?, ?, 'open', ?, ?)`
+    ).run(ticketId, user.id, user.full_name, user.email, `${label} — Order #${orderId}`, orderId, message, now, now);
+
+    const ws = getWs();
+    createUserNotification(db, ws, {
+      userId: 'owner',
+      roleScope: 'admin',
+      title: `Delivery Issue (${label}): #${orderId}`,
+      message: `${user.full_name}: ${message.slice(0, 120)}`,
+      type: 'warning',
+      relatedId: orderId,
+    });
+    const subs = db.prepare('SELECT DISTINCT seller_id FROM seller_suborders WHERE order_id = ?').all(orderId) as Array<{
+      seller_id: string;
+    }>;
+    for (const s of subs) {
+      if (s.seller_id !== 'owner') {
+        createUserNotification(db, ws, {
+          userId: s.seller_id,
+          roleScope: 'seller',
+          title: `Customer Issue on #${orderId}: ${label}`,
+          message: message.slice(0, 140),
+          type: 'warning',
+          linkTab: 'seller-hub',
+          relatedId: orderId,
+        });
+      }
+    }
+
+    res.status(201).json({
+      ok: true,
+      issue: {
+        id,
+        orderId,
+        suborderId: suborderId || undefined,
+        userId: user.id,
+        customerEmail: user.email,
+        issueType,
+        message,
+        status: 'open',
+        adminNote: '',
+        createdAt: now,
+        updatedAt: now,
+      },
+      ticketId,
+    });
+  });
+
+  app.post('/api/customer/orders/:id/cancel-request', requireUser, async (req: AuthedReq, res: Response) => {
+    const orderId = sanitizeText(req.params.id, 40);
+    const reason = sanitizeText(req.body.reason, 300) || 'Cancelled by customer prior to dispatch';
+    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const user = req.authUser!;
+    if (!verifyCustomerOwnsOrder(user, order)) {
+      res.status(403).json({ error: 'You can only request cancellation for your own orders.' });
+      return;
+    }
+
+    const subs = db.prepare('SELECT * FROM seller_suborders WHERE order_id = ?').all(orderId) as Array<Record<string, unknown>>;
+    const nonCancellable = subs.find((s) =>
+      ['Shipped', 'Dispatched', 'In Transit', 'Arrived at Local Facility', 'Out for Delivery', 'Delivered', 'Completed'].includes(
+        String(s.status)
+      )
+    );
+    if (nonCancellable) {
+      res.status(400).json({
+        error: `Order #${orderId} is already in stage "${String(nonCancellable.status)}" and cannot be auto-cancelled. Submit a delivery assistance complaint instead.`,
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    for (const s of subs) {
+      if (!['Cancelled', 'Rejected Orders', 'Refunded'].includes(String(s.status))) {
+        try {
+          const items = JSON.parse(String(s.items_json || '[]')) as Array<{ productId: string; quantity: number }>;
+          for (const it of items) {
+            db.prepare('UPDATE products SET stock = stock + ? WHERE id = ?').run(Number(it.quantity) || 1, it.productId);
+          }
+        } catch {}
+      }
+      db.prepare("UPDATE seller_suborders SET status = 'Cancelled', rejection_reason = ?, updated_at = ? WHERE id = ?").run(
+        reason,
+        now,
+        String(s.id)
+      );
+    }
+
+    db.prepare("UPDATE affiliate_commissions SET status = 'reversed' WHERE order_id = ?").run(orderId);
+    db.prepare("UPDATE shipments SET status = 'Cancelled', gps_active = 0, updated_at = ? WHERE order_id = ?").run(now, orderId);
+
+    let refundNote = '';
+    if (order.payment_method === 'paystack' && order.payment_status === 'paid' && order.payment_reference) {
+      const refRes = await refundPaystackPayment(String(order.payment_reference), Number(order.total));
+      if (refRes.refunded) {
+        db.prepare("UPDATE orders SET status = 'Cancelled', payment_status = 'refunded' WHERE id = ?").run(orderId);
+        refundNote = ' Automated Paystack refund triggered.';
+      } else {
+        db.prepare("UPDATE orders SET status = 'Cancelled', payment_status = 'refund_pending' WHERE id = ?").run(orderId);
+        refundNote = ' Refund queued for admin review.';
+      }
+    } else {
+      db.prepare("UPDATE orders SET status = 'Cancelled' WHERE id = ?").run(orderId);
+    }
+
+    const ships = db.prepare('SELECT id, tracking_code FROM shipments WHERE order_id = ?').all(orderId) as Array<{
+      id: string;
+      tracking_code: string;
+    }>;
+    const ws = getWs();
+    for (const sh of ships) {
+      db.prepare(
+        `INSERT INTO tracking_events (id, shipment_id, tracking_code, step_key, step_label, location_text, note, actor_role, actor_name, created_at)
+         VALUES (?, ?, ?, 'cancelled', 'Order Cancelled', ?, ?, 'customer', ?, ?)`
+      ).run(`te-can-${Date.now()}-${Math.floor(Math.random() * 999)}`, sh.id, sh.tracking_code, String(order.kogi_zone || 'Kogi State'), reason, user.full_name, now);
+      if (ws && sh.tracking_code) {
+        ws.broadcastTracking(sh.tracking_code, 'shipment:updated', { trackingCode: sh.tracking_code, status: 'Cancelled', updatedAt: now });
+      }
+    }
+
+    createUserNotification(db, ws, {
+      userId: 'owner',
+      roleScope: 'admin',
+      title: `Customer Cancelled #${orderId}`,
+      message: `${user.full_name} cancelled before dispatch (${reason}).${refundNote}`,
+      type: 'warning',
+      relatedId: orderId,
+    });
+
+    res.json({ ok: true, status: 'Cancelled', message: `Order #${orderId} cancelled.${refundNote}` });
+  });
+
+  app.post('/api/customer/link-guest-orders', requireUser, (req: AuthedReq, res: Response) => {
+    const user = req.authUser!;
+    const verified = Boolean((user as Record<string, unknown>).email_verified);
+    if (!verified) {
+      res.status(403).json({ error: 'Verify your email address before linking prior guest orders.' });
+      return;
+    }
+    const updOrders = db
+      .prepare('UPDATE orders SET user_id = ? WHERE user_id IS NULL AND LOWER(customer_email) = LOWER(?)')
+      .run(user.id, user.email);
+    db.prepare('UPDATE shipments SET customer_user_id = ? WHERE customer_user_id IS NULL AND LOWER(customer_email) = LOWER(?)').run(
+      user.id,
+      user.email
+    );
+    res.json({ ok: true, linkedCount: Number(updOrders.changes || 0) });
+  });
+
+  // ── 13. Secure Guest Order Tracking Verification (6-digit Email OTP) ────
+  app.post('/api/tracking/guest/request-code', rateLimit(10, 15 * 60 * 1000), async (req: AuthedReq, res: Response) => {
+    const query = sanitizeText(req.body.query, 60).toUpperCase();
+    const emailOrPhone = sanitizeText(req.body.emailOrPhone, 120).toLowerCase();
+    if (!query || !emailOrPhone) {
+      res.status(400).json({ error: 'Enter both Order ID / Tracking Code and the checkout email or phone number.' });
+      return;
+    }
+
+    const order = db
+      .prepare(
+        `SELECT o.* FROM orders o
+         LEFT JOIN shipments s ON s.order_id = o.id
+         WHERE (UPPER(o.id) = ? OR UPPER(o.tracking_code) = ? OR UPPER(s.tracking_code) = ?)
+           AND (LOWER(o.customer_email) = ? OR REPLACE(LOWER(o.customer_phone), ' ', '') = REPLACE(?, ' ', ''))
+         LIMIT 1`
+      )
+      .get(query, query, query, emailOrPhone, emailOrPhone) as Record<string, unknown> | undefined;
+
+    if (!order) {
+      res.status(404).json({ error: 'No matching order found for that Tracking Code / Order ID and email/phone.' });
+      return;
+    }
+
+    const otpId = `gto-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+    const code = generateSixDigitOtp();
+    const targetEmail = String(order.customer_email);
+    const now = new Date().toISOString();
+    const trackingCode = String(order.tracking_code || '');
+
+    db.prepare('UPDATE guest_tracking_otps SET used = 1 WHERE order_id = ? AND used = 0').run(String(order.id));
+    db.prepare(
+      `INSERT INTO guest_tracking_otps (id, order_id, tracking_code, target_email, code, attempts, expires_at, used, created_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?, 0, ?)`
+    ).run(otpId, String(order.id), trackingCode, targetEmail, code, Date.now() + 15 * 60 * 1000, now);
+
+    const emailDispatch = await dispatchTransactionalEmail(db, {
+      to: targetEmail,
+      subject: `${code} — Mega Store Order #${String(order.id)} Tracking Verification`,
+      template: 'guest_tracking_otp',
+      html: buildMegaStoreEmailHtml({
+        heading: `Verify Access to Order #${String(order.id)}`,
+        bodyLines: [
+          'Enter this 6-digit verification code on the Mega Store tracking page to view full shipment details and live delivery timeline:',
+        ],
+        highlightBox: `${code}`,
+      }),
+    });
+
+    const [localPart, domain] = targetEmail.split('@');
+    const maskedEmail = `${localPart.slice(0, 2)}***@${domain || 'mail'}`;
+    res.json({
+      sent: true,
+      orderId: String(order.id),
+      trackingCode: trackingCode || undefined,
+      maskedEmail,
+      emailDispatch,
+    });
+  });
+
+  app.post('/api/tracking/guest/verify', rateLimit(20, 15 * 60 * 1000), (req: AuthedReq, res: Response) => {
+    const query = sanitizeText(req.body.query, 60).toUpperCase();
+    const code = sanitizeText(req.body.code, 16);
+    if (!query || !code) {
+      res.status(400).json({ error: 'Tracking reference and 6-digit code are required.' });
+      return;
+    }
+
+    const otpRow = db
+      .prepare(
+        `SELECT * FROM guest_tracking_otps
+         WHERE (UPPER(order_id) = ? OR UPPER(tracking_code) = ?) AND used = 0
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(query, query) as
+      | {
+          id: string;
+          order_id: string;
+          tracking_code: string;
+          code: string;
+          attempts: number;
+          expires_at: number;
+        }
+      | undefined;
+
+    if (!otpRow) {
+      res.status(400).json({ error: 'No active verification code found. Request a new code.' });
+      return;
+    }
+    if (otpRow.attempts >= 5) {
+      res.status(429).json({ error: 'Too many incorrect attempts. Request a fresh tracking code.' });
+      return;
+    }
+    if (otpRow.expires_at < Date.now()) {
+      res.status(400).json({ error: 'Verification code expired. Please request a new code.' });
+      return;
+    }
+    if (otpRow.code !== code) {
+      db.prepare('UPDATE guest_tracking_otps SET attempts = attempts + 1 WHERE id = ?').run(otpRow.id);
+      const rem = Math.max(0, 4 - otpRow.attempts);
+      res.status(400).json({ error: `Incorrect 6-digit code. ${rem} attempt${rem === 1 ? '' : 's'} remaining.` });
+      return;
+    }
+
+    db.prepare('UPDATE guest_tracking_otps SET used = 1 WHERE id = ?').run(otpRow.id);
+
+    const shipment = db
+      .prepare('SELECT * FROM shipments WHERE order_id = ? LIMIT 1')
+      .get(otpRow.order_id) as Record<string, unknown> | undefined;
+    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(otpRow.order_id) as Record<string, unknown>;
+    const items = db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(otpRow.order_id) as Array<Record<string, unknown>>;
+    const events = shipment
+      ? (db
+          .prepare('SELECT * FROM tracking_events WHERE shipment_id = ? ORDER BY created_at ASC')
+          .all(String(shipment.id)) as Array<Record<string, unknown>>)
+      : [];
+
+    res.json({
+      verified: true,
+      trackingCode: shipment ? String(shipment.tracking_code) : String(order.tracking_code || otpRow.order_id),
+      parentOrderId: String(order.id),
+      sellerName: items[0] ? String(items[0].seller_name) : 'Mega Store Vendor',
+      kogiZone: String(order.kogi_zone),
+      shippingAddress: String(order.shipping_address),
+      status: shipment ? String(shipment.status) : String(order.status),
+      paymentStatus: String(order.payment_status),
+      estimatedDelivery: shipment?.estimated_delivery_at ? String(shipment.estimated_delivery_at) : undefined,
+      items: items.map((i) => ({
+        productId: String(i.product_id),
+        name: String(i.name),
+        price: Number(i.price),
+        quantity: Number(i.quantity),
+      })),
+      events: events.map((e) => ({
+        id: String(e.id),
+        stepKey: String(e.step_key),
+        stepLabel: String(e.step_label),
+        locationText: String(e.location_text || ''),
+        note: String(e.note || ''),
+        actorRole: String(e.actor_role || 'system'),
+        actorName: String(e.actor_name || 'Mega Store'),
+        createdAt: String(e.created_at),
+      })),
+      privacyRestricted: false,
+    });
+  });
+
+  // ── 14. Admin Guest Orders & Customer Delivery Issues Endpoints ─────────
+  app.get('/api/admin/guest-orders', requireAdmin, (_req: AuthedReq, res: Response) => {
+    const rows = db
+      .prepare('SELECT * FROM orders WHERE user_id IS NULL ORDER BY created_at DESC LIMIT 200')
+      .all() as Array<Record<string, unknown>>;
+    const guestOrders = rows.map((o) => {
+      const items = db
+        .prepare('SELECT name, quantity, price FROM order_items WHERE order_id = ?')
+        .all(String(o.id)) as Array<Record<string, unknown>>;
+      return {
+        id: String(o.id),
+        customerName: String(o.customer_name),
+        customerEmail: String(o.customer_email),
+        customerPhone: String(o.customer_phone),
+        kogiZone: String(o.kogi_zone),
+        total: Number(o.total),
+        status: String(o.status),
+        paymentStatus: String(o.payment_status),
+        trackingCode: o.tracking_code ? String(o.tracking_code) : undefined,
+        itemCount: items.reduce((s, it) => s + Number(it.quantity || 1), 0),
+        createdAt: String(o.created_at),
+      };
+    });
+    res.json({ guestOrders });
+  });
+
+  app.post('/api/admin/guest-orders/:id/convert', requireAdmin, (req: AuthedReq, res: Response) => {
+    const orderId = sanitizeText(req.params.id, 40);
+    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
+    if (!order) {
+      res.status(404).json({ error: 'Guest order not found.' });
+      return;
+    }
+    const email = String(order.customer_email).trim().toLowerCase();
+    let user = db.prepare('SELECT * FROM users WHERE LOWER(email) = ?').get(email) as Record<string, unknown> | undefined;
+    if (!user) {
+      const userId = `user-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+      const now = new Date().toISOString();
+      const affCode = `MEGA${Math.floor(1000 + Math.random() * 8999)}`;
+      db.prepare(
+        `INSERT INTO users (id, full_name, email, phone, password_hash, role, email_verified, affiliate_code, rewards_points, created_at)
+         VALUES (?, ?, ?, ?, ?, 'buyer', 1, ?, 250, ?)`
+      ).run(userId, String(order.customer_name), email, String(order.customer_phone), hashPassword(generateOpaqueToken(16)), affCode, now);
+      user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown>;
+    }
+    const targetUserId = String(user.id);
+    const linked = db
+      .prepare('UPDATE orders SET user_id = ? WHERE user_id IS NULL AND LOWER(customer_email) = ?')
+      .run(targetUserId, email);
+    db.prepare('UPDATE shipments SET customer_user_id = ? WHERE customer_user_id IS NULL AND LOWER(customer_email) = ?').run(
+      targetUserId,
+      email
+    );
+    logAudit(req.authUser?.id || 'owner', req.authUser?.email || 'owner@megastore.com', 'guest_convert', `Linked guest order #${orderId} (${email}) -> ${targetUserId}`);
+    res.json({ ok: true, userId: targetUserId, linkedCount: Number(linked.changes || 0) });
+  });
+
+  app.get('/api/admin/order-issues', requireAdmin, (_req: AuthedReq, res: Response) => {
+    const rows = db
+      .prepare(
+        `SELECT oi.*, o.customer_name, o.kogi_zone, o.tracking_code
+         FROM order_issues oi
+         LEFT JOIN orders o ON o.id = oi.order_id
+         ORDER BY oi.created_at DESC
+         LIMIT 200`
+      )
+      .all() as Array<Record<string, unknown>>;
+    res.json({
+      issues: rows.map((r) => ({
+        id: String(r.id),
+        orderId: String(r.order_id),
+        suborderId: r.suborder_id ? String(r.suborder_id) : undefined,
+        userId: String(r.user_id),
+        customerName: String(r.customer_name || ''),
+        customerEmail: String(r.customer_email),
+        kogiZone: String(r.kogi_zone || ''),
+        trackingCode: r.tracking_code ? String(r.tracking_code) : undefined,
+        issueType: String(r.issue_type),
+        message: String(r.message),
+        status: String(r.status),
+        adminNote: String(r.admin_note || ''),
+        createdAt: String(r.created_at),
+        updatedAt: String(r.updated_at),
+      })),
+    });
+  });
+
+  app.patch('/api/admin/order-issues/:id', requireAdmin, (req: AuthedReq, res: Response) => {
+    const id = sanitizeText(req.params.id, 80);
+    const status = sanitizeText(req.body.status, 30) || 'resolved';
+    const adminNote = sanitizeText(req.body.adminNote, 500);
+    const row = db.prepare('SELECT * FROM order_issues WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Order issue not found.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    db.prepare('UPDATE order_issues SET status = ?, admin_note = ?, updated_at = ? WHERE id = ?').run(status, adminNote, now, id);
+    if (row.user_id) {
+      createUserNotification(db, getWs(), {
+        userId: String(row.user_id),
+        roleScope: 'customer',
+        title: `Update on Order #${String(row.order_id)} Issue`,
+        message: adminNote || `Status updated to ${status.toUpperCase()}.`,
+        type: status === 'resolved' ? 'success' : 'info',
+        linkTab: 'account-settings',
+        relatedId: String(row.order_id),
+      });
+    }
     res.json({ ok: true });
   });
 }

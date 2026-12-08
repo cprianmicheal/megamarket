@@ -58,19 +58,37 @@ export function parseCookie(req: Request, name: string): string | null {
   return null;
 }
 
-export function setSessionCookie(res: Response, name: string, token: string, maxAgeMs = SESSION_TTL_MS): void {
-  const maxAgeSec = Math.floor(maxAgeMs / 1000);
-  res.append(
-    'Set-Cookie',
-    `${name}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAgeSec}; HttpOnly; Secure; SameSite=None; Partitioned`
-  );
+function isRequestHttps(req?: Request): boolean {
+  if (!req) return true;
+  if (req.secure) return true;
+  const xfProto = req.headers['x-forwarded-proto'];
+  if (typeof xfProto === 'string') {
+    return xfProto.split(',')[0].trim().toLowerCase() === 'https';
+  }
+  return false;
 }
 
-export function clearSessionCookie(res: Response, name: string): void {
-  res.append(
-    'Set-Cookie',
-    `${name}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
-  );
+export function setSessionCookie(
+  res: Response,
+  name: string,
+  token: string,
+  maxAgeMs = SESSION_TTL_MS,
+  req?: Request
+): void {
+  const maxAgeSec = Math.floor(maxAgeMs / 1000);
+  const https = isRequestHttps(req || (res as Response & { req?: Request }).req);
+  const attrs = https
+    ? `Path=/; Max-Age=${maxAgeSec}; HttpOnly; Secure; SameSite=None; Partitioned`
+    : `Path=/; Max-Age=${maxAgeSec}; HttpOnly; SameSite=Lax`;
+  res.append('Set-Cookie', `${name}=${encodeURIComponent(token)}; ${attrs}`);
+}
+
+export function clearSessionCookie(res: Response, name: string, req?: Request): void {
+  const https = isRequestHttps(req || (res as Response & { req?: Request }).req);
+  const attrs = https
+    ? 'Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned'
+    : 'Path=/; Max-Age=0; HttpOnly; SameSite=Lax';
+  res.append('Set-Cookie', `${name}=; ${attrs}`);
 }
 
 // Simple fixed-window rate limiter in memory
