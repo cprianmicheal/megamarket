@@ -80,6 +80,7 @@ import {
 import {
   AdminBankPaymentsView,
   AdminCategoriesManager,
+  AdminHeroSlidesManager,
   AdminHomepageSectionsManager,
   AdminPromotionsManager,
   AdminReviewsSupportNewsletterView,
@@ -3680,11 +3681,14 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
         {/* SECTION: HOMEPAGE CMS */}
         {activeSection === 'homepage' && (
-          <AdminHomepageSectionsManager
-            sections={homepageSections}
-            onRefreshBootstrap={onRefreshBootstrap}
-            onToast={onToast}
-          />
+          <>
+            <AdminHomepageSectionsManager
+              sections={homepageSections}
+              onRefreshBootstrap={onRefreshBootstrap}
+              onToast={onToast}
+            />
+            <AdminHeroSlidesManager onToast={onToast} />
+          </>
         )}
 
         {/* SECTION: FLASH SALES, PROMOTIONS & COUPONS */}

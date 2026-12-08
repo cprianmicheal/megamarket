@@ -7,6 +7,7 @@ import {
   Eye,
   FileText,
   FolderTree,
+  Image as ImageIcon,
   LayoutTemplate,
   Mail,
   MessageSquare,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { formatNaira } from '../lib/currency';
+import { HERO_SLIDES, HeroSlide } from '../data/initialStoreData';
 import {
   CategoryItem,
   HomepageSectionConfig,
@@ -694,6 +696,268 @@ export const AdminHomepageSectionsManager: React.FC<{
             </div>
           </div>
         ))}
+      </div>
+    </div>
+  );
+};
+
+/* ── 3.5 HERO SLIDES & CHRISTMAS SALE STUDIO MANAGER ───────────────────────── */
+export const AdminHeroSlidesManager: React.FC<{
+  onToast: (msg: string) => void;
+}> = ({ onToast }) => {
+  const [slides, setSlides] = useState<HeroSlide[]>(() => {
+    try {
+      const saved = localStorage.getItem('ms_hero_slides');
+      return saved ? (JSON.parse(saved) as HeroSlide[]) : HERO_SLIDES;
+    } catch {
+      return HERO_SLIDES;
+    }
+  });
+
+  const [newTitle, setNewTitle] = useState('');
+  const [newHighlight, setNewHighlight] = useState('');
+  const [newSubtitle, setNewSubtitle] = useState('');
+  const [newCta, setNewCta] = useState('Shop Now');
+  const [newImageUrl, setNewImageUrl] = useState('');
+  const [newAlt, setNewAlt] = useState('Mega Store promotional banner');
+  const [showOverlay, setShowOverlay] = useState(true);
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setNewImageUrl(reader.result);
+        onToast('Image uploaded successfully via drag/drop or picker.');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setNewImageUrl(reader.result);
+        onToast('Image dropped and loaded successfully.');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleAddSlide = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newImageUrl.trim()) {
+      onToast('Please provide or upload an image URL / file.');
+      return;
+    }
+    const slide: HeroSlide = {
+      id: `slide-${Date.now()}`,
+      imageUrl: newImageUrl.trim(),
+      alt: newAlt.trim() || 'Mega Store Banner',
+      showTextOverlay: showOverlay,
+      title: newTitle.trim() || undefined,
+      highlight: newHighlight.trim() || undefined,
+      subtitle: newSubtitle.trim() || undefined,
+      ctaLabel: newCta.trim() || undefined,
+    };
+    const updated = [...slides, slide];
+    setSlides(updated);
+    try {
+      localStorage.setItem('ms_hero_slides', JSON.stringify(updated));
+      window.dispatchEvent(new Event('storage'));
+    } catch {
+      // ignore
+    }
+    setNewTitle('');
+    setNewHighlight('');
+    setNewSubtitle('');
+    setNewImageUrl('');
+    onToast('New hero slide added successfully!');
+  };
+
+  const handleDeleteSlide = (id: string) => {
+    const updated = slides.filter((s) => s.id !== id);
+    setSlides(updated);
+    try {
+      localStorage.setItem('ms_hero_slides', JSON.stringify(updated));
+      window.dispatchEvent(new Event('storage'));
+    } catch {
+      // ignore
+    }
+    onToast('Slide removed from hero carousel');
+  };
+
+  const handleSaveAll = () => {
+    try {
+      localStorage.setItem('ms_hero_slides', JSON.stringify(slides));
+      window.dispatchEvent(new Event('storage'));
+      onToast('Hero slides saved and published to storefront live!');
+    } catch {
+      onToast('Unable to save hero slides.');
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-white/10 bg-[#0a1d4e] p-5 space-y-6 mt-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-base font-bold text-white flex items-center gap-2">
+            <ImageIcon className="h-4 w-4 text-[#ff6b00]" />
+            <span>Hero Carousel &amp; Christmas Sale Studio</span>
+          </h2>
+          <p className="text-xs text-slate-300">
+            Upload promotional images via drag and drop, add new banners, or delete slides instantly.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleSaveAll}
+          className="rounded-xl bg-[#ff6b00] px-5 py-2.5 text-xs font-bold text-white shadow"
+        >
+          Publish Hero Slides
+        </button>
+      </div>
+
+      <form onSubmit={handleAddSlide} className="rounded-xl border border-white/15 bg-[#061233] p-4 space-y-4">
+        <h3 className="text-xs font-bold text-white uppercase tracking-wider">Add New Hero / Christmas Sale Slide</h3>
+        
+        <div
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={handleDrop}
+          className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-white/20 bg-[#0a1d4e]/60 p-6 text-center cursor-pointer hover:border-[#ff6b00] transition"
+        >
+          <Upload className="h-8 w-8 text-[#ff6b00] mb-2" />
+          <p className="text-xs font-semibold text-white">Drag &amp; Drop Image Here</p>
+          <p className="text-[11px] text-slate-400 mt-1">or click to browse from device (e.g. Christmas Sale banner)</p>
+          <input
+            type="file"
+            accept="image/*"
+            onChange={handleFileUpload}
+            className="mt-3 text-xs text-slate-300 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-[#ff6b00] file:text-white hover:file:bg-[#e05f00]"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-[11px] text-slate-300 mb-1">Image URL (or paste ibb.co link / base64)</label>
+            <input
+              type="text"
+              value={newImageUrl}
+              onChange={(e) => setNewImageUrl(e.target.value)}
+              placeholder="https://i.ibb.co/..."
+              className="w-full rounded-lg border border-white/15 bg-[#0a1d4e] px-3 py-2 text-xs text-white"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-300 mb-1">Alt Description</label>
+            <input
+              type="text"
+              value={newAlt}
+              onChange={(e) => setNewAlt(e.target.value)}
+              placeholder="Mega Store Christmas Sale"
+              className="w-full rounded-lg border border-white/15 bg-[#0a1d4e] px-3 py-2 text-xs text-white"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <div>
+            <label className="block text-[11px] text-slate-300 mb-1">Title (Optional)</label>
+            <input
+              type="text"
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              placeholder="Christmas Sale"
+              className="w-full rounded-lg border border-white/15 bg-[#0a1d4e] px-3 py-2 text-xs text-white"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-300 mb-1">Highlight</label>
+            <input
+              type="text"
+              value={newHighlight}
+              onChange={(e) => setNewHighlight(e.target.value)}
+              placeholder="Spectacular Deals"
+              className="w-full rounded-lg border border-white/15 bg-[#0a1d4e] px-3 py-2 text-xs text-white"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-slate-300 mb-1">CTA Label</label>
+            <input
+              type="text"
+              value={newCta}
+              onChange={(e) => setNewCta(e.target.value)}
+              placeholder="Shop Now"
+              className="w-full rounded-lg border border-white/15 bg-[#0a1d4e] px-3 py-2 text-xs text-white"
+            />
+          </div>
+          <div className="flex items-center pt-5">
+            <label className="flex items-center gap-2 cursor-pointer text-xs text-white">
+              <input
+                type="checkbox"
+                checked={showOverlay}
+                onChange={(e) => setShowOverlay(e.target.checked)}
+                className="h-4 w-4 accent-[#ff6b00]"
+              />
+              <span>Show Text Overlay</span>
+            </label>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-[11px] text-slate-300 mb-1">Subtitle / Promo description</label>
+          <input
+            type="text"
+            value={newSubtitle}
+            onChange={(e) => setNewSubtitle(e.target.value)}
+            placeholder="Massive festive price drops across all verified departments..."
+            className="w-full rounded-lg border border-white/15 bg-[#0a1d4e] px-3 py-2 text-xs text-white"
+          />
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            className="rounded-xl bg-[#ff6b00] px-6 py-2.5 text-xs font-bold text-white shadow"
+          >
+            Add Slide to Carousel
+          </button>
+        </div>
+      </form>
+
+      <div className="space-y-3">
+        <h3 className="text-xs font-bold text-white uppercase tracking-wider">Active Carousel Slides ({slides.length})</h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {slides.map((slide, idx) => (
+            <div key={slide.id} className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#061233] p-3">
+              <img
+                src={slide.imageUrl}
+                alt={slide.alt}
+                className="h-16 w-24 object-cover rounded-lg border border-white/15 bg-black"
+              />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono-num text-[10px] text-[#ff9d52] font-bold">#{idx + 1}</span>
+                  <span className="text-xs font-bold text-white truncate">{slide.title || 'Banner Slide'}</span>
+                </div>
+                <p className="text-[11px] text-slate-300 truncate">{slide.subtitle || slide.alt}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleDeleteSlide(slide.id)}
+                className="rounded-lg border border-red-500/40 bg-red-500/10 p-2 text-red-300 hover:bg-red-500/20"
+                title="Delete slide"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

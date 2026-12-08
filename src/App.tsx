@@ -437,6 +437,8 @@ export default function App() {
     try {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      ws.onerror = () => {};
+      ws.onclose = () => {};
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);

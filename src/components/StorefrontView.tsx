@@ -44,6 +44,7 @@ import {
   DEFAULT_CATEGORIES,
   DEFAULT_HOMEPAGE_SECTIONS,
   HERO_SLIDES,
+  HeroSlide,
   MEGA_STORE_LOGO,
 } from '../data/initialStoreData';
 import { apiRequest } from '../lib/api';
@@ -238,6 +239,30 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   >('featured');
   const [catalogPage, setCatalogPage] = useState<number>(1);
 
+  const [heroSlides, setHeroSlides] = useState<HeroSlide[]>(() => {
+    try {
+      const saved = localStorage.getItem('ms_hero_slides');
+      return saved ? (JSON.parse(saved) as HeroSlide[]) : HERO_SLIDES;
+    } catch {
+      return HERO_SLIDES;
+    }
+  });
+
+  useEffect(() => {
+    const handleStorage = () => {
+      try {
+        const saved = localStorage.getItem('ms_hero_slides');
+        if (saved) {
+          setHeroSlides(JSON.parse(saved));
+        }
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
   const [heroLiked, setHeroLiked] = useState(false);
   const [heroSlideIdx, setHeroSlideIdx] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
@@ -268,10 +293,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
   useEffect(() => {
     if (heroPaused) return;
     const timer = window.setInterval(() => {
-      setHeroSlideIdx((prev) => (prev + 1) % HERO_SLIDES.length);
+      setHeroSlideIdx((prev) => (prev + 1) % heroSlides.length);
     }, 4500);
     return () => window.clearInterval(timer);
-  }, [heroPaused]);
+  }, [heroPaused, heroSlides.length]);
 
   // Live Flash countdown timer
   const flashCampaign = useMemo(
@@ -594,7 +619,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
             ? 'Dispatch Portal'
             : 'My Account';
 
-  const currentSlide = HERO_SLIDES[heroSlideIdx] || HERO_SLIDES[0];
+  const currentSlide = heroSlides[heroSlideIdx] || heroSlides[0];
 
   const renderCompactCard = (product: Product) => {
     const isWishlisted = wishlistIds.includes(product.id);
@@ -1626,16 +1651,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
               )}
             </button>
 
-            {isOwner && onOpenAdminPanel && (
-              <button
-                type="button"
-                onClick={onOpenAdminPanel}
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-3 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500 hover:text-[#061233] transition"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>Admin Panel</span>
-              </button>
-            )}
+
 
             {currentUser ? (
               <div className="flex items-center gap-2">
@@ -1970,7 +1986,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                 className="lg:col-span-9 relative overflow-hidden rounded-2xl border border-white/15 bg-[#0a1d4e] shadow-2xl"
               >
                 <div className="relative h-[300px] sm:h-[360px] lg:h-[390px] w-full">
-                  {HERO_SLIDES.map((slide, idx) => (
+                  {heroSlides.map((slide, idx) => (
                     <div
                       key={slide.id}
                       className={`absolute inset-0 transition-opacity duration-700 ${
@@ -2037,10 +2053,10 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                     <Heart className={`h-4 w-4 ${heroLiked ? 'fill-current' : ''}`} />
                   </button>
 
-                  <button
+                   <button
                     type="button"
                     onClick={() =>
-                      setHeroSlideIdx((prev) => (prev - 1 + HERO_SLIDES.length) % HERO_SLIDES.length)
+                      setHeroSlideIdx((prev) => (prev - 1 + heroSlides.length) % heroSlides.length)
                     }
                     aria-label="Previous hero slide"
                     className="absolute left-3 top-1/2 z-20 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-[#061233]/75 text-white backdrop-blur-md"
@@ -2049,7 +2065,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setHeroSlideIdx((prev) => (prev + 1) % HERO_SLIDES.length)}
+                    onClick={() => setHeroSlideIdx((prev) => (prev + 1) % heroSlides.length)}
                     aria-label="Next hero slide"
                     className="absolute right-3 top-1/2 z-20 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-[#061233]/75 text-white backdrop-blur-md"
                   >
@@ -2057,7 +2073,7 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
                   </button>
 
                   <div className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 flex items-center gap-2 rounded-full bg-[#061233]/75 px-3 py-1.5 backdrop-blur-md">
-                    {HERO_SLIDES.map((s, idx) => (
+                    {heroSlides.map((s, idx) => (
                       <button
                         key={s.id}
                         type="button"
@@ -2826,15 +2842,6 @@ export const StorefrontView: React.FC<StorefrontViewProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4 text-[11px] text-slate-400">
             <span>© {new Date().getFullYear()} Mega Store Nigeria · Shop Smart. Live Better.</span>
-            {isOwner && onOpenAdminPanel && (
-              <button
-                type="button"
-                onClick={onOpenAdminPanel}
-                className="text-emerald-300 font-semibold hover:underline"
-              >
-                Open Owner Admin Panel
-              </button>
-            )}
           </div>
         </footer>
       </main>

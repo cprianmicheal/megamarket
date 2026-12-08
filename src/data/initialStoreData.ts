@@ -37,6 +37,16 @@ export const HERO_SLIDES: HeroSlide[] = [
     ctaLabel: 'Explore Sales',
   },
   {
+    id: 'slide-christmas-spectacular',
+    imageUrl: 'https://i.ibb.co/1tKhfs95/Mega-Store-Christmas-Sale-Spectacular.png',
+    alt: 'Mega Store Christmas Sale Spectacular',
+    showTextOverlay: true,
+    title: 'Christmas Sale',
+    highlight: 'Spectacular Deals',
+    subtitle: 'Massive festive price drops across all verified departments in Kogi State.',
+    ctaLabel: 'Shop Christmas Deals',
+  },
+  {
     id: 'slide-smiling-checkout',
     imageUrl: 'https://i.ibb.co/3y653RCW/Smiling-Retail-Associate-at-Checkout.png',
     alt: 'Smiling Retail Associate at Checkout',
@@ -55,12 +65,6 @@ export const HERO_SLIDES: HeroSlide[] = [
     highlight: 'Live Better.',
     subtitle: 'Discover trending electronics, digital deals & curated home essentials.',
     ctaLabel: 'Browse Store',
-  },
-  {
-    id: 'slide-3',
-    imageUrl: '/src/assets/images/hero_slide_products_clean_1_1796683089229.jpg',
-    alt: 'Curated headphones, smartphone, and smartwatch studio display',
-    showTextOverlay: false,
   },
   {
     id: 'slide-4',
