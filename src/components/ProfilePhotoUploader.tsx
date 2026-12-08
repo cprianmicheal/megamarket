@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, CheckCircle2, ImagePlus, RotateCcw, Trash2, UploadCloud, ZoomIn, AlertTriangle, X } from 'lucide-react';
 import type { UserAccount } from '../types/store';
-import { apiRequest, getClientUserToken } from '../lib/api';
+import { apiRequest, getClientUserToken, savePersistedUser } from '../lib/api';
 import { UserAvatar } from './UserAvatar';
 
 interface ProfilePhotoUploaderProps {
@@ -120,56 +120,36 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
     });
   };
 
-  const performUpload = (imageDataUrl: string) => {
+  const performUpload = async (imageDataUrl: string) => {
     setUploading(true);
-    setProgress(8);
+    setProgress(25);
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/account/avatar', true);
-    xhr.withCredentials = true;
-    xhr.setRequestHeader('Content-Type', 'application/json');
-    xhr.setRequestHeader('X-Requested-With', 'MegaStore');
-    const token = getClientUserToken();
-    if (token) {
-      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-    }
+    try {
+      setProgress(60);
+      const res = await apiRequest<{ user: UserAccount; avatarUrl?: string }>('/api/account/avatar', {
+        method: 'POST',
+        body: JSON.stringify({ imageDataUrl }),
+      });
+      setProgress(100);
 
-    xhr.upload.onprogress = (ev) => {
-      if (ev.lengthComputable && ev.total > 0) {
-        const pct = Math.min(92, Math.max(10, Math.round((ev.loaded / ev.total) * 90)));
-        setProgress(pct);
-      }
-    };
+      const updatedUser: UserAccount = {
+        ...res.user,
+        avatarUrl: res.avatarUrl || res.user.avatarUrl || imageDataUrl,
+      };
 
-    xhr.onload = () => {
-      setUploading(false);
-      let payload: { user?: UserAccount; error?: string } = {};
-      try {
-        payload = JSON.parse(xhr.responseText || '{}');
-      } catch {
-        payload = {};
-      }
-      if (xhr.status >= 200 && xhr.status < 300 && payload.user) {
-        setProgress(100);
-        onUserUpdated(payload.user);
-        setSelectedSrc(null);
-        setLastPreparedDataUrl(null);
-        setSuccessMsg('Profile photo saved and updated across Mega Store.');
-      } else {
-        setProgress(0);
-        setErrorMsg(payload.error || `Upload failed (${xhr.status}). Please retry.`);
-      }
-    };
-
-    xhr.onerror = () => {
-      setUploading(false);
+      savePersistedUser(updatedUser);
+      onUserUpdated(updatedUser);
+      setSelectedSrc(null);
+      setLastPreparedDataUrl(null);
+      setSuccessMsg('Profile photo saved! You remain logged in for 15 days.');
+    } catch (err) {
       setProgress(0);
-      setErrorMsg('Network interruption during upload. Your previous photo was kept. Click Retry to try again.');
-    };
-
-    xhr.send(JSON.stringify({ imageDataUrl }));
+      setErrorMsg(err instanceof Error ? err.message : 'Upload failed. Please retry.');
+    } finally {
+      setUploading(false);
+    }
   };
 
   const handleSaveCroppedPhoto = async () => {
@@ -177,7 +157,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
     try {
       const prepared = await exportCroppedDataUrl();
       setLastPreparedDataUrl(prepared);
-      performUpload(prepared);
+      await performUpload(prepared);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to prepare cropped image.');
     }
@@ -189,6 +169,7 @@ export const ProfilePhotoUploader: React.FC<ProfilePhotoUploaderProps> = ({
     setSuccessMsg(null);
     try {
       const res = await apiRequest<{ user: UserAccount }>('/api/account/avatar', { method: 'DELETE' });
+      savePersistedUser(res.user);
       onUserUpdated(res.user);
       setConfirmRemoveOpen(false);
       setSuccessMsg('Profile photo removed. Default initials avatar restored.');

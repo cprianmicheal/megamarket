@@ -722,6 +722,42 @@ export async function handleClientMockApi<T>(
     return { ok: true } as T;
   }
 
-  // 10. Fallback for any other custom operations
+  // 10. Account Profile & Avatar Management (Client Fallback)
+  if (pathname === '/api/account/avatar') {
+    if (method === 'DELETE') {
+      const user = getCurrentUser() || INITIAL_ACCOUNTS[0];
+      const updatedUser: UserAccount = {
+        ...user,
+        avatarUrl: '',
+      };
+      setCurrentUser(updatedUser);
+      return { user: updatedUser } as T;
+    }
+
+    if (method === 'POST') {
+      const imageDataUrl = body.imageDataUrl || '';
+      const user = getCurrentUser() || INITIAL_ACCOUNTS[0];
+      const updatedUser: UserAccount = {
+        ...user,
+        avatarUrl: imageDataUrl,
+      };
+      setCurrentUser(updatedUser);
+      return { user: updatedUser, avatarUrl: imageDataUrl } as T;
+    }
+  }
+
+  if (pathname === '/api/account/profile') {
+    const user = getCurrentUser() || INITIAL_ACCOUNTS[0];
+    const updatedUser: UserAccount = {
+      ...user,
+      fullName: body.fullName || user.fullName,
+      phone: body.phone !== undefined ? body.phone : user.phone,
+      deliveryAddresses: body.deliveryAddresses || user.deliveryAddresses,
+    };
+    setCurrentUser(updatedUser);
+    return { user: updatedUser } as T;
+  }
+
+  // 11. Fallback for any other custom operations
   return { ok: true, message: 'Executed in client fallback mode.' } as T;
 }

@@ -215,7 +215,7 @@ export const PolicyAgreementStage: React.FC<PolicyAgreementStageProps> = ({
       if (res.policyToken) {
         setClientPolicyToken(res.policyToken);
       }
-      setConfirmedMsg(`Policy v${policy.version} accepted and recorded (${new Date(res.acceptedAt).toLocaleTimeString()}).`);
+      setConfirmedMsg(`Policy accepted and recorded (${new Date(res.acceptedAt).toLocaleTimeString()}).`);
       window.setTimeout(() => {
         onAccepted(res.acceptedAt);
       }, 600);
@@ -238,7 +238,7 @@ export const PolicyAgreementStage: React.FC<PolicyAgreementStageProps> = ({
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-2 rounded-full bg-[#FF6B00]/20 border border-[#FF6B00]/40 px-3 py-1 text-[11px] font-bold text-[#ff9d52]">
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Customer Policy Agreement · Version {policy.version}</span>
+              <span>Customer Policy Agreement</span>
             </div>
             <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight">
               {policy.title || 'Welcome to Mega Store'}
@@ -378,7 +378,7 @@ export const PolicyAgreementStage: React.FC<PolicyAgreementStageProps> = ({
                 <h3 className="font-display text-lg font-bold">
                   {docModal === 'terms' ? 'Complete Terms & Conditions' : 'Complete Privacy Policy'}
                 </h3>
-                <p className="text-xs text-slate-300">Mega Store Policy Version {policy.version}</p>
+                <p className="text-xs text-slate-300">Mega Store Policy Document</p>
               </div>
               <button
                 type="button"

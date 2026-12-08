@@ -121,12 +121,12 @@ export const WelcomeAuthLanding: React.FC<WelcomeAuthLandingProps> = ({
           policyToken: getClientPolicyToken() || undefined,
         }),
       });
-      setClientUserToken(res.token);
+      setClientUserToken(res.token, res.user);
       onAuthenticated(
         res.user,
         res.emailDispatch?.status === 'sent'
           ? `Welcome ${res.user.fullName}! Verification email sent to ${res.user.email}.`
-          : `Signed in as ${res.user.fullName} (30-day session active)`
+          : `Signed in as ${res.user.fullName} (15-day session active)`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in with email.');
@@ -165,7 +165,7 @@ export const WelcomeAuthLanding: React.FC<WelcomeAuthLandingProps> = ({
           policyToken: getClientPolicyToken() || undefined,
         }),
       });
-      setClientUserToken(res.token);
+      setClientUserToken(res.token, res.user);
       if (res.verificationRequired && !res.user.emailVerified) {
         setPendingUser(res.user);
         setOtpEmail(res.user.email);
@@ -243,8 +243,8 @@ export const WelcomeAuthLanding: React.FC<WelcomeAuthLandingProps> = ({
           policyToken: getClientPolicyToken() || undefined,
         }),
       });
-      setClientUserToken(res.token);
-      onAuthenticated(res.user, `Welcome back, ${res.user.fullName} (30-day session active)`);
+      setClientUserToken(res.token, res.user);
+      onAuthenticated(res.user, `Welcome back, ${res.user.fullName} (15-day session active)`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid email or password.');
     } finally {

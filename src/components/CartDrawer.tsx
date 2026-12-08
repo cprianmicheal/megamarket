@@ -288,15 +288,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 <div className="flex justify-between text-[#64748B]">
                   <span>Subtotal + Delivery + Service Fee</span>
                   <span>
-                    ${completedOrder.subtotal.toFixed(2)} + ${completedOrder.deliveryFee.toFixed(2)}
+                    ₦{completedOrder.subtotal.toFixed(2)} + ₦{completedOrder.deliveryFee.toFixed(2)}
                     {completedOrder.customerServiceFee
-                      ? ` + $${completedOrder.customerServiceFee.toFixed(2)}`
+                      ? ` + ₦${completedOrder.customerServiceFee.toFixed(2)}`
                       : ''}
                   </span>
                 </div>
                 <div className="flex justify-between border-t border-[#E2E8F0] pt-1.5 font-bold text-[#102B50]">
                   <span>Total</span>
-                  <span className="text-[#F58220]">${completedOrder.total.toFixed(2)}</span>
+                  <span className="text-[#F58220]">₦{completedOrder.total.toFixed(2)}</span>
                 </div>
               </div>
               <button
@@ -450,7 +450,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 >
                   {KOGI_DELIVERY_ZONES.map((z) => (
                     <option key={z.id} value={z.id}>
-                      {z.name} — ${z.deliveryFee} ({z.eta})
+                      {z.name} — ₦{z.deliveryFee} ({z.eta})
                     </option>
                   ))}
                 </select>
@@ -551,7 +551,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           Save for later
                         </button>
                         <span className="font-mono-num text-xs font-bold text-[#102B50]">
-                          ${(product.price * quantity).toFixed(2)}
+                          ₦{(product.price * quantity).toFixed(2)}
                         </span>
                       </div>
                     </div>
@@ -614,25 +614,25 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             <div className="space-y-1.5 text-xs tabular-nums">
               <div className="flex justify-between text-[#64748B]">
                 <span>Product Subtotal</span>
-                <span className="font-semibold text-[#172033]">${subtotal.toFixed(2)}</span>
+                <span className="font-semibold text-[#172033]">₦{subtotal.toFixed(2)}</span>
               </div>
               {discount > 0 && (
                 <div className="flex justify-between text-[#16A36A] font-semibold">
                   <span>{qualifiesPromo ? `Promo (${activePromoCode})` : `${vipTier} VIP Discount`}</span>
-                  <span>-${discount.toFixed(2)}</span>
+                  <span>-₦{discount.toFixed(2)}</span>
                 </div>
               )}
               <div className="flex justify-between text-[#64748B]">
                 <span>Kogi Delivery Fee ({selectedZone.name.split(' ')[0]})</span>
                 <span className="font-semibold text-[#172033]">
-                  {deliveryFee === 0 ? 'FREE' : `$${deliveryFee.toFixed(2)}`}
+                  {deliveryFee === 0 ? 'FREE' : `₦${deliveryFee.toFixed(2)}`}
                 </span>
               </div>
               {customerServiceFee > 0 && (
                 <div className="flex justify-between text-[#64748B]">
                   <span>Customer Platform / Service Fee</span>
                   <span className="font-semibold text-[#172033]">
-                    ${customerServiceFee.toFixed(2)}
+                    ₦{customerServiceFee.toFixed(2)}
                   </span>
                 </div>
               )}
@@ -642,12 +642,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     <Info className="h-3 w-3 text-[#F58220]" />
                     Est. Paystack Processor Fee (separate)
                   </span>
-                  <span>~${estimatedProcessorFee.toFixed(2)}</span>
+                  <span>~₦{estimatedProcessorFee.toFixed(2)}</span>
                 </div>
               )}
               <div className="flex justify-between pt-2 border-t border-[#E2E8F0] text-base font-bold text-[#102B50]">
                 <span>{paymentMethod === 'paystack' ? 'Payable via Paystack' : 'Due on Delivery'}</span>
-                <span className="font-mono-num text-[#F58220]">${totalDue.toFixed(2)}</span>
+                <span className="font-mono-num text-[#F58220]">₦{totalDue.toFixed(2)}</span>
               </div>
             </div>
 
@@ -661,8 +661,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 {submitting
                   ? 'Processing Order...'
                   : paymentMethod === 'paystack'
-                    ? `Proceed to Paystack · $${totalDue.toFixed(2)}`
-                    : `Confirm Pay-on-Delivery · $${totalDue.toFixed(2)}`}
+                    ? `Proceed to Paystack · ₦${totalDue.toFixed(2)}`
+                    : `Confirm Pay-on-Delivery · ₦${totalDue.toFixed(2)}`}
               </button>
             ) : (
               <button

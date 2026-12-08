@@ -107,7 +107,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         method: 'POST',
         body: JSON.stringify({ email: loginEmail.trim(), password: loginPassword }),
       });
-      setClientUserToken(res.token);
+      setClientUserToken(res.token, res.user);
       onAuthenticated(res.user, `Signed in as ${res.user.fullName}`);
       onClose();
     } catch (err) {
@@ -145,7 +145,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           confirmPassword,
         }),
       });
-      setClientUserToken(res.token);
+      setClientUserToken(res.token, res.user);
       if (res.verificationRequired && !res.user.emailVerified) {
         setPendingUser(res.user);
         setOtpEmail(res.user.email);

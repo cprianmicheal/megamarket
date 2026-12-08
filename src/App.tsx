@@ -11,7 +11,13 @@ import { ProductDetailModal } from './components/ProductDetailModal';
 import { StorefrontView } from './components/StorefrontView';
 import { WelcomeAuthLanding, validateStrongPassword } from './components/WelcomeAuthLanding';
 import { INITIAL_PRODUCTS } from './data/initialStoreData';
-import { apiRequest, setClientAdminToken, setClientUserToken } from './lib/api';
+import {
+  apiRequest,
+  getPersistedUser,
+  savePersistedUser,
+  setClientAdminToken,
+  setClientUserToken,
+} from './lib/api';
 import {
   AppMode,
   AuctionItem,
@@ -83,7 +89,12 @@ export default function App() {
   const [loadingStatus, setLoadingStatus] = useState('Preparing your shopping experience...');
   const [bootError, setBootError] = useState<string | null>(null);
 
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => getPersistedUser());
+
+  const handleSetCurrentUser = useCallback((user: UserAccount | null) => {
+    setCurrentUser(user);
+    savePersistedUser(user);
+  }, []);
   const [adminAuthenticated, setAdminAuthenticated] = useState(false);
   const [activePolicy, setActivePolicy] = useState<PolicyDocument | null>(null);
   const [policyAccepted, setPolicyAccepted] = useState(false);
@@ -144,7 +155,14 @@ export default function App() {
   }, []);
 
   const applyBootstrapData = useCallback((data: BootstrapResponse) => {
-    setCurrentUser(data.user);
+    if (data.user) {
+      handleSetCurrentUser(data.user);
+    } else {
+      const persisted = getPersistedUser();
+      if (!persisted) {
+        setCurrentUser(null);
+      }
+    }
     setAdminAuthenticated(data.adminAuthenticated);
     if (data.activePolicy !== undefined) {
       setActivePolicy(data.activePolicy);
@@ -215,7 +233,7 @@ export default function App() {
             method: 'POST',
             body: JSON.stringify({ token: verifyToken }),
           });
-          setCurrentUser(res.user);
+          handleSetCurrentUser(res.user);
           showToast('Email address verified successfully!');
         } catch (err) {
           showToast(err instanceof Error ? err.message : 'Email verification link expired.');
@@ -415,7 +433,7 @@ export default function App() {
       const res = await apiRequest<{ user: UserAccount }>('/api/rewards/birthday', {
         method: 'POST',
       });
-      setCurrentUser(res.user);
+      handleSetCurrentUser(res.user);
       showToast('Birthday Treat claimed! +250 Rewards Points');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to claim birthday reward.');
@@ -433,7 +451,7 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ packageId }),
       });
-      setCurrentUser(res.user);
+      handleSetCurrentUser(res.user);
       showToast(`VIP membership upgraded to ${res.user.vipTier}!`);
       await refreshBootstrap();
     } catch (err) {
@@ -553,7 +571,7 @@ export default function App() {
       const res = await apiRequest<{ user: UserAccount }>('/api/affiliate/activate', {
         method: 'POST',
       });
-      setCurrentUser(res.user);
+      handleSetCurrentUser(res.user);
       showToast(`Affiliate commission fee ($${settings.affiliateActivationFee}) paid!`);
       await refreshBootstrap();
     } catch (err) {
@@ -591,7 +609,7 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ aiPrivacyConsent: consent }),
       });
-      setCurrentUser(res.user);
+      handleSetCurrentUser(res.user);
       showToast(consent ? 'Personalized AI enabled' : 'AI personalization paused');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to save privacy choice.');
@@ -614,7 +632,7 @@ export default function App() {
   };
 
   const handleUserAuthenticated = async (account: UserAccount, toastMessage: string) => {
-    setCurrentUser(account);
+    handleSetCurrentUser(account);
     showToast(toastMessage);
     await refreshBootstrap();
   };
@@ -626,7 +644,7 @@ export default function App() {
       // ignore
     }
     setClientUserToken(null);
-    setCurrentUser(null);
+    handleSetCurrentUser(null);
     showToast('Signed out of Mega Store');
     await refreshBootstrap().catch(() => {});
   };
@@ -751,7 +769,7 @@ export default function App() {
           onCopyAffiliateLink={handleCopyAffiliateLink}
           onToggleFollowSeller={handleToggleFollowSeller}
           onToggleAiPrivacy={handleToggleAiPrivacy}
-          onUserUpdated={setCurrentUser}
+          onUserUpdated={handleSetCurrentUser}
           onRefreshBootstrap={refreshBootstrap}
           onClaimGroupOrder={handleClaimGroupOrder}
           onToast={showToast}

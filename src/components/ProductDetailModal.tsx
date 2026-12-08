@@ -178,7 +178,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           notifyRestock: true,
         }),
       });
-      onToast(`Price alert set for $${Number(targetPrice).toFixed(2)}!`);
+      onToast(`Price alert set for ₦${Number(targetPrice).toFixed(2)}!`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Unable to set price alert.');
     }
@@ -267,11 +267,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
               <div className="flex items-baseline gap-3 pt-1 tabular-nums">
                 <span className="font-display text-3xl font-extrabold text-[#102B50]">
-                  ${product.price.toFixed(2)}
+                  ₦{product.price.toFixed(2)}
                 </span>
                 {product.originalPrice && (
                   <span className="text-sm text-[#64748B] line-through">
-                    ${product.originalPrice.toFixed(2)}
+                    ₦{product.originalPrice.toFixed(2)}
                   </span>
                 )}
               </div>
@@ -469,7 +469,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                           key={idx}
                           className="rounded-lg border border-[#E2E8F0] bg-[#F4F6F9] p-2 text-center tabular-nums"
                         >
-                          <div className="font-bold text-[#102B50]">${pt.price.toFixed(2)}</div>
+                          <div className="font-bold text-[#102B50]">₦{pt.price.toFixed(2)}</div>
                           <div className="text-[10px] text-[#64748B]">
                             {new Date(pt.recordedAt).toLocaleDateString()}
                           </div>
@@ -576,7 +576,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#F58220] py-3 text-sm font-bold text-white shadow-xs hover:bg-[#e07114]"
               >
                 <ShoppingBag className="h-4 w-4" />
-                <span>Add to Bag · ${(product.price * quantity).toFixed(2)}</span>
+                <span>Add to Bag · ₦{(product.price * quantity).toFixed(2)}</span>
               </button>
             </div>
           </div>
